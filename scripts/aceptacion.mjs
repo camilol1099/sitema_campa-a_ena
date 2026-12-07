@@ -652,7 +652,7 @@ console.log("\nA. Acceso y seguridad");
     escuchar(pm);
     await entrar(pm);
     await prueba("G1", "Sin desplazamiento horizontal en ninguna pantalla", async () => {
-      for (const ruta of ["/panel", "/lideres", `/lideres?referente=${liderId}`, `/lideres?referente=${liderId}&persona=${personaId}`, "/revision", "/empresarios"]) {
+      for (const ruta of ["/panel", "/lideres", `/lideres?referente=${liderId}`, `/lideres?referente=${liderId}&persona=${personaId}`, "/revision", "/empresarios", "/mapa"]) {
         await pm.goto(BASE + ruta);
         await quieta(pm);
         const [ancho, vista] = await pm.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
@@ -681,6 +681,51 @@ console.log("\nA. Acceso y seguridad");
     }, pm);
     await cel.close();
   }
+
+  // =====================================================================
+  console.log("\nK. Mapa");
+  await prueba("K1", "Mapa: comunas y puestos con sus personas; al tocar un puesto, quiénes votan ahí", async () => {
+    await page.goto(`${BASE}/mapa`);
+    await page.waitForSelector(".leaflet-tile-loaded", { timeout: 30000 });
+    const comunas = await page.locator(".leaflet-tooltip.etiqueta-comuna").count();
+    afirmar(comunas >= 6, `comunas en el mapa: ${comunas}`);
+    const circulos = await page.locator("path.leaflet-interactive").count();
+    afirmar(circulos > comunas, "no se ven puestos");
+    await page.getByRole("button", { name: "Puestos", exact: true }).click();
+    const { data: top } = await sb.rpc("mapa_puestos");
+    const primero = top.find((p) => p.personas > 0);
+    await page.locator("section li button").first().click();
+    await page.getByText("Quiénes votan aquí").waitFor();
+    await page.locator("section ul li a").first().waitFor();
+    const filas = await page.locator("section ul li a").count();
+    afirmar(filas >= Number(primero.personas) - 2, `lista: ${filas} de ${primero.personas}`);
+    return `${comunas} comunas · ${filas} personas en «${primero.nombre}»`;
+  }, page);
+
+  await prueba("K2", "Mapa: ubicar un puesto con un clic guarda el punto y su comuna", async () => {
+    // Un puesto sin ubicar que tenga personas (los vacíos no salen en el mapa) y un solo nombre.
+    const { data: todos } = await sb.rpc("mapa_puestos");
+    const clave = (t) => t.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase().trim();
+    const pend = todos.filter((p) => p.lat === null && p.personas > 0 && todos.filter((q) => clave(q.nombre) === clave(p.nombre)).length === 1);
+    if (!pend.length) return "omitida: no hay puestos por ubicar";
+    const nombre = pend[pend.length - 1].nombre;
+    try {
+      await page.getByRole("button", { name: "Volver a la lista" }).click().catch(() => {});
+      await page.getByRole("button", { name: /^Por ubicar/ }).click();
+      await page.locator("section li button", { hasText: nombre }).first().click();
+      await page.getByText("Haga clic en el mapa").waitFor();
+      const caja = await page.locator(".leaflet-container").boundingBox();
+      await page.mouse.click(caja.x + caja.width / 2, caja.y + caja.height / 2);
+      await page.getByRole("button", { name: "Guardar ubicación" }).click();
+      await page.getByText(/Ubicación guardada/).waitFor();
+      const { data } = await sb.from("puestos_votacion").select("lat,lon,comuna,ubicacion_fuente,ubicacion_confirmada").eq("nombre", nombre).single();
+      afirmar(data.lat && data.lon && data.ubicacion_fuente === "manual" && data.ubicacion_confirmada, `guardado: ${JSON.stringify(data)}`);
+      return `comuna ${data.comuna ?? "rural"}`;
+    } finally {
+      // Deja el puesto como estaba (sin ubicar).
+      await sb.from("puestos_votacion").update({ lat: null, lon: null, comuna: null, ubicacion_fuente: null, ubicacion_confirmada: false, ubicado_at: null }).eq("nombre", nombre);
+    }
+  }, page);
 
   // =====================================================================
   console.log("\nJ. Eliminar");

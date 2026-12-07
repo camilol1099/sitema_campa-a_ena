@@ -69,7 +69,8 @@ export function Boton({
 // ---------------------------------------------------------------------------
 // Pestañas: riel hundido; la activa es una pastilla blanca en relieve.
 // ---------------------------------------------------------------------------
-export type Pestana = { href: string; texto: string; conteo?: number; activa: boolean };
+// prefetch: false para pestañas pesadas que no conviene precargar en cada pantalla (el mapa).
+export type Pestana = { href: string; texto: string; conteo?: number; activa: boolean; prefetch?: false };
 
 export function Pestanas({ items, etiqueta, className = "" }: { items: Pestana[]; etiqueta: string; className?: string }) {
   return (
@@ -78,8 +79,9 @@ export function Pestanas({ items, etiqueta, className = "" }: { items: Pestana[]
         <Link
           key={p.href}
           href={p.href}
+          prefetch={p.prefetch}
           aria-current={p.activa ? "page" : undefined}
-          className={`flex h-[38px] flex-none items-center gap-2 rounded-[12px] px-3.5 whitespace-nowrap transition duration-150 ${
+          className={`flex h-[38px] flex-none items-center gap-2 rounded-[12px] px-3.5 whitespace-nowrap max-[1480px]:px-2.5 transition duration-150 ${
             p.activa ? "bg-white font-semibold text-brand shadow-neu-out-sm" : "font-medium text-muted hover:text-ink"
           }`}
         >

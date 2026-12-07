@@ -3,14 +3,15 @@ import type { NextConfig } from "next";
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const enDesarrollo = process.env.NODE_ENV !== "production";
 
-// Política de contenido: solo la propia app y el proyecto de Supabase.
+// Política de contenido: solo la propia app, el proyecto de Supabase y las
+// imágenes del mapa de OpenStreetMap (tile.openstreetmap.org).
 // Next.js necesita 'unsafe-inline' en scripts mientras no se usen nonces;
 // en desarrollo además 'unsafe-eval' (recarga en caliente).
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${enDesarrollo ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org",
   "font-src 'self'",
   `connect-src 'self' ${supabase}${enDesarrollo ? " ws:" : ""}`,
   "frame-ancestors 'none'",

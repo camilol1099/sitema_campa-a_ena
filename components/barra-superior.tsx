@@ -43,6 +43,7 @@ function PestanasSecciones({ conteos, pendientes }: { conteos: Record<SlugEje, n
           conteo: conteos[slug],
           activa: ruta === `/${slug}`,
         })),
+        { href: "/mapa", texto: "Mapa", activa: ruta === "/mapa", prefetch: false },
         // Personas que necesitan una decisión (sin líder, cédula no válida o repetida).
         { href: "/revision", texto: "Revisión", conteo: pendientes, activa: ruta === "/revision" },
       ]}
@@ -134,7 +135,7 @@ function Buscador({ referentes }: { referentes: RefBusqueda[] }) {
   const lista = abierto && vigentes;
 
   return (
-    <div className="relative ml-auto w-[310px] max-[859px]:order-3 max-[859px]:ml-0 max-[859px]:w-full">
+    <div className="relative ml-auto w-[310px] max-[1480px]:w-[215px] max-[859px]:order-3 max-[859px]:ml-0 max-[859px]:w-full">
       <label className="flex h-[42px] items-center gap-2 rounded-ctl bg-neu px-3 text-muted shadow-neu-in transition focus-within:ring-2 focus-within:ring-brand-2/55">
         <IconoBuscar />
         <input

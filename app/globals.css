@@ -297,3 +297,22 @@ body {
     display: inline-flex;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Mapa (Leaflet): etiquetas de comunas, cifras de puestos y punto para ubicar.
+   --------------------------------------------------------------------------- */
+.leaflet-container { font-family: var(--font-poppins, Poppins), sans-serif; background: #e9efe7; }
+.leaflet-tooltip.etiqueta-comuna {
+  background: transparent; border: 0; box-shadow: none; padding: 0;
+  font-size: 12px; line-height: 15px; text-align: center; color: var(--ink);
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff;
+}
+.leaflet-tooltip.etiqueta-comuna::before { display: none; }
+.cifra-puesto {
+  color: #fff; font-size: 11px; font-weight: 700; text-align: center; line-height: 16px;
+  margin-left: -15px !important; margin-top: -8px !important; pointer-events: none;
+}
+.punto-ubicar {
+  border-radius: 50%; background: var(--accent); border: 3px solid #fff;
+  box-shadow: 0 0 0 4px rgba(232, 67, 30, .3), 0 4px 10px rgba(0, 0, 0, .3); cursor: grab;
+}

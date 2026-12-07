@@ -156,6 +156,21 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   contra la app en `localhost:3107` (o la URL que se le pase). Crean y borran registros "Prueba Aceptacion …"
   (cédulas 91003…) en la base real y dejan rastro en el historial. Correrlas antes de cada despliegue.
 
+## Mapa (parte 1, desde el 2026-12-07)
+
+- Pestaña **Mapa** (`/mapa`, `components/mapa/`): OpenStreetMap con Leaflet (sin Google, sin claves). Leaflet se
+  carga solo en el navegador (`next/dynamic` con `ssr: false`). La pestaña no se precarga (`prefetch: false`).
+- **Comunas** (tabla `comunas`, GeoJSON): 1, 2, 3, 5 y 6 de OpenStreetMap; la 4 no está en OSM y se calculó como
+  perímetro urbano menos las otras (`fuente = 'calculada'`, borde punteado, por confirmar).
+- **Puestos de votación**: columnas `lat`, `lon`, `direccion`, `comuna`, `ubicacion_fuente` (`osm`|`manual`),
+  `ubicacion_confirmada`. `scripts/ubicar_puestos.py` (una vez; `--guardar` para escribir) los busca en OSM;
+  los que faltan se ubican con un clic en el mapa («Por ubicar») y quedan `manual` y confirmados.
+  Respuestas de OSM en caché en `data/osm/`. A OSM solo se envían nombres de lugares, nunca datos de personas.
+- Las cifras por comuna son **por dónde votan** (puesto), no por dónde viven. Nombres de puesto que solo cambian en
+  mayúsculas o tildes se muestran como uno (`agruparPuestos` en `lib/mapa.ts`), sin cambiar los datos.
+- Pendiente: parte 2 (barrios con el asistente: unificar nombres con aprobación del desarrollador, proponer
+  ubicación y comuna, confirmar en el mapa) y parte 3 (capa de calor y filtro por líder).
+
 ## Eliminar registros (desde el 2026-11-10)
 
 - Botón "Eliminar" en la ficha de la persona y "Eliminar líder/empresario/aliado" en la ficha del referente,
