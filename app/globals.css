@@ -308,10 +308,22 @@ body {
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff;
 }
 .leaflet-tooltip.etiqueta-comuna::before { display: none; }
-.cifra-puesto {
-  color: #fff; font-size: 11px; font-weight: 700; text-align: center; line-height: 16px;
-  margin-left: -15px !important; margin-top: -8px !important; pointer-events: none;
+.pin-barrio {
+  width: var(--t); height: var(--t); display: grid; place-items: center; cursor: pointer;
+  background: #48a733; border: 2px solid #fff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .35); transition: transform .12s;
 }
+.pin-barrio span { transform: rotate(45deg); font-size: calc(var(--t) * .5); line-height: 1; }
+.pin-barrio:hover { transform: rotate(-45deg) scale(1.12); }
+.pin-barrio.pin-puesto { background: #214820; }
+.pin-puesto span { background: #fff; border-radius: 50%; padding: calc(var(--t) * .06); font-size: calc(var(--t) * .42); }
+.pin-cifra {
+  position: absolute; top: -6px; right: -12px; min-width: 20px; padding: 0 5px; border-radius: 10px;
+  background: #fff; color: #214820; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35); pointer-events: none;
+}
+.pin-barrio.pin-sin-confirmar { border-style: dashed; }
+.pin-barrio.pin-elegido { background: var(--accent); border-width: 3px; }
 .punto-ubicar {
   border-radius: 50%; background: var(--accent); border: 3px solid #fff;
   box-shadow: 0 0 0 4px rgba(232, 67, 30, .3), 0 4px 10px rgba(0, 0, 0, .3); cursor: grab;

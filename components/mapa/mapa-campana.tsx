@@ -364,7 +364,7 @@ function Leyenda({ criterio }: { criterio: Criterio }) {
         menos → más
         <span className="max-[859px]:hidden">
           {" "}
-          · <b style={{ color: "#48a733" }}>●</b> barrio · <b style={{ color: "#214820" }}>●</b> puesto · punteado = sin confirmar
+          · <span aria-hidden="true">🏠</span> barrio · <span aria-hidden="true">🗳️</span> puesto · punteado = sin confirmar
         </span>
       </span>
     </div>

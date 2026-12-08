@@ -192,6 +192,8 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
 - Puntos de barrios buscados sin el asistente (2026-12-07): etiquetas de barrios del mapa base de Esri (capa «City large scale»
   de World_Basemap_v2, más parques/colegios con el nombre del barrio como pista) y conjuntos dibujados en OpenStreetMap.
   Todos sin confirmar y con nota de la fuente. A esa fecha: 132 de 224 barrios con punto (951 personas), 980 de 1.132 en su comuna.
+- Marcadores en forma de pin (2026-12-08): barrios verde hoja con 🏠, puestos verde oscuro con 🗳️ y su cifra;
+  tamaño según personas, borde punteado = sin confirmar, naranja = elegido (`.pin-barrio` en `app/globals.css`).
 - Botones del asistente en el mapa ocultos (`ASISTENTE_EN_MAPA = false` en `components/mapa/mapa-campana.tsx`) para no gastar créditos.
 - Mapa: capa de barrios (verde hoja), «Dónde viven / Dónde votan» por comuna, ficha del barrio con quiénes viven ahí,
   y «Por ubicar» con el botón para ubicar los pendientes con el asistente (se puede detener).

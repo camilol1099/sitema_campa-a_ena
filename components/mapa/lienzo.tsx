@@ -34,7 +34,6 @@ type Props = {
 
 const CENTRO: L.LatLngExpression = [10.468, -73.255];
 const VERDE = "#214820";
-const HOJA = "#48a733";
 
 const escapar = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -132,7 +131,7 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
     }
   }, [comunas, capas.comunas, seleccion, fondo]);
 
-  // Puestos: círculo más grande cuantas más personas; borde punteado si no está confirmado.
+  // Puestos: dónde VOTA la gente. Pin verde oscuro con una urna; borde punteado si no está confirmado.
   useEffect(() => {
     const g = capaPuestos.current;
     if (!g) return;
@@ -142,14 +141,21 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
     for (const p of puestos) {
       if (!ubicado(p) || (ubicando?.tipo === "puesto" && ubicando.clave === p.clave)) continue;
       const sel = seleccion?.tipo === "puesto" && seleccion.clave === p.clave;
-      const c = L.circleMarker([p.lat!, p.lon!], {
-        radius: radioPorCantidad(p.personas, max),
-        color: sel ? "#e8431e" : "#ffffff",
-        weight: sel ? 4 : 2,
-        dashArray: p.confirmada ? undefined : "3 3",
-        fillColor: VERDE,
-        fillOpacity: 0.85,
+      // Pin de mapa con una urna; más grande mientras más personas votan ahí. Los más grandes llevan la cifra.
+      const t = radioPorCantidad(p.personas, max, 13, 22) * 2;
+      const clases = ["pin-barrio pin-puesto", p.confirmada ? "" : "pin-sin-confirmar", sel ? "pin-elegido" : ""].join(" ");
+      const cifra = p.personas >= max * 0.15 ? `<b class="pin-cifra">${p.personas}</b>` : "";
+      const c = L.marker([p.lat!, p.lon!], {
+        icon: L.divIcon({
+          className: "",
+          html: `<div class="${clases}" style="--t:${t}px"><span>🗳️</span></div>${cifra}`,
+          iconSize: [t, t],
+          iconAnchor: [t / 2, Math.round(t * 1.21)],
+          tooltipAnchor: [0, -Math.round(t * 1.05)],
+        }),
+        zIndexOffset: sel ? 1000 : p.personas,
         bubblingMouseEvents: false,
+        title: p.nombre,
       });
       c.bindTooltip(`<b>${escapar(p.nombre)}</b><br>${p.personas} ${p.personas === 1 ? "persona" : "personas"}`, { direction: "top" });
       c.on("click", (e: L.LeafletMouseEvent) => {
@@ -158,16 +164,10 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
         else cb.current.alSeleccionar({ tipo: "puesto", clave: p.clave });
       });
       g.addLayer(c);
-      if (p.personas >= max * 0.15) {
-        L.marker([p.lat!, p.lon!], {
-          icon: L.divIcon({ className: "cifra-puesto", html: String(p.personas), iconSize: [30, 16] }),
-          interactive: false,
-        }).addTo(g);
-      }
     }
   }, [puestos, capas.puestos, seleccion, ubicando?.tipo, ubicando?.clave]);
 
-  // Barrios: dónde VIVE la gente. Verde hoja; borde punteado si la ubicación no está confirmada.
+  // Barrios: dónde VIVE la gente. Pin verde hoja con una casa; borde punteado si la ubicación no está confirmada.
   useEffect(() => {
     const g = capaBarrios.current;
     if (!g) return;
@@ -177,14 +177,20 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
     for (const b of barrios) {
       if (!barrioUbicado(b) || (ubicando?.tipo === "barrio" && ubicando.clave === b.nombre)) continue;
       const sel = seleccion?.tipo === "barrio" && seleccion.nombre === b.nombre;
-      const c = L.circleMarker([b.lat!, b.lon!], {
-        radius: radioPorCantidad(b.personas, max, 5, 22),
-        color: sel ? "#e8431e" : "#ffffff",
-        weight: sel ? 4 : 1.5,
-        dashArray: b.confirmada ? undefined : "3 3",
-        fillColor: HOJA,
-        fillOpacity: 0.75,
+      // Pin de mapa con una casa; más grande mientras más personas viven ahí.
+      const t = radioPorCantidad(b.personas, max, 13, 22) * 2;
+      const clases = ["pin-barrio", b.confirmada ? "" : "pin-sin-confirmar", sel ? "pin-elegido" : ""].join(" ");
+      const c = L.marker([b.lat!, b.lon!], {
+        icon: L.divIcon({
+          className: "",
+          html: `<div class="${clases}" style="--t:${t}px"><span>🏠</span></div>`,
+          iconSize: [t, t],
+          iconAnchor: [t / 2, Math.round(t * 1.21)],
+          tooltipAnchor: [0, -Math.round(t * 1.05)],
+        }),
+        zIndexOffset: sel ? 1000 : b.personas,
         bubblingMouseEvents: false,
+        title: b.nombre,
       });
       c.bindTooltip(`<b>${escapar(b.nombre)}</b><br>${b.personas} ${b.personas === 1 ? "persona vive" : "personas viven"} aquí`, { direction: "top" });
       c.on("click", (e: L.LeafletMouseEvent) => {
