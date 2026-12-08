@@ -3,6 +3,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
+import { CapaCalor, type PuntoCalor } from "./calor";
 import { barrioUbicado, colorPorCantidad, radioPorCantidad, ubicado, type BarrioBD, type ComunaBD, type PuestoMapa } from "@/lib/mapa";
 
 // Mapa de OpenStreetMap con Leaflet. Solo dibuja: el estado vive en MapaCampana.
@@ -18,6 +19,9 @@ export type Ubicando = { tipo: "puesto" | "barrio"; clave: string; punto: [numbe
 
 export type Fondo = "mapa" | "satelite";
 
+/** Cómo se muestran barrios y puestos: pines o capa de calor. */
+export type Modo = "pines" | "calor";
+
 type Props = {
   /** Fondo del mapa: calles (OpenStreetMap) o satélite (Esri). */
   fondo: Fondo;
@@ -25,6 +29,9 @@ type Props = {
   puestos: PuestoMapa[];
   barrios: BarrioBD[];
   capas: { comunas: boolean; puestos: boolean; barrios: boolean };
+  modo: Modo;
+  /** Puntos de la capa de calor (barrios o puestos, según «dónde viven / dónde votan»). */
+  calor: PuntoCalor[];
   seleccion: Seleccion;
   /** Modo de ubicar o mover: muestra un punto que se puede arrastrar. */
   ubicando: Ubicando | null;
@@ -37,7 +44,7 @@ const VERDE = "#214820";
 
 const escapar = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export default function Lienzo({ fondo, comunas, puestos, barrios, capas, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
+export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, calor, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const capaComunas = useRef<L.LayerGroup | null>(null);
@@ -45,6 +52,7 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
   const capaPuestos = useRef<L.LayerGroup | null>(null);
   const capaBarrios = useRef<L.LayerGroup | null>(null);
   const capaUbicar = useRef<L.LayerGroup | null>(null);
+  const capaCalor = useRef<CapaCalor | null>(null);
   // Funciones más recientes, para los eventos de Leaflet (que se registran una vez).
   const cb = useRef({ alSeleccionar, alElegirPunto, ubicando });
   useEffect(() => {
@@ -72,6 +80,7 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
       ]),
     };
     capaComunas.current = L.layerGroup().addTo(m);
+    capaCalor.current = new CapaCalor();
     capaBarrios.current = L.layerGroup().addTo(m);
     capaPuestos.current = L.layerGroup().addTo(m);
     capaUbicar.current = L.layerGroup().addTo(m);
@@ -114,7 +123,8 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
           dashArray: c.fuente === "calculada" ? "6 5" : undefined,
           fillColor: colorPorCantidad(c.personas, max),
           // Sobre el satélite, más transparente para que se vean las casas.
-          fillOpacity: fondo === "satelite" ? (sel ? 0.35 : 0.18) : sel ? 0.55 : 0.38,
+          // Con la capa de calor, casi sin relleno para que se vean las manchas.
+          fillOpacity: modo === "calor" ? 0.06 : fondo === "satelite" ? (sel ? 0.35 : 0.18) : sel ? 0.55 : 0.38,
         },
       });
       capa.bindTooltip(`<b>${escapar(c.nombre)}</b><br>${c.personas.toLocaleString("es-CO")} personas`, {
@@ -129,14 +139,14 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
       });
       g.addLayer(capa);
     }
-  }, [comunas, capas.comunas, seleccion, fondo]);
+  }, [comunas, capas.comunas, seleccion, fondo, modo]);
 
   // Puestos: dónde VOTA la gente. Pin verde oscuro con una urna; borde punteado si no está confirmado.
   useEffect(() => {
     const g = capaPuestos.current;
     if (!g) return;
     g.clearLayers();
-    if (!capas.puestos) return;
+    if (!capas.puestos || modo === "calor") return;
     const max = Math.max(0, ...puestos.map((p) => p.personas));
     for (const p of puestos) {
       if (!ubicado(p) || (ubicando?.tipo === "puesto" && ubicando.clave === p.clave)) continue;
@@ -165,14 +175,14 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
       });
       g.addLayer(c);
     }
-  }, [puestos, capas.puestos, seleccion, ubicando?.tipo, ubicando?.clave]);
+  }, [puestos, capas.puestos, modo, seleccion, ubicando?.tipo, ubicando?.clave]);
 
   // Barrios: dónde VIVE la gente. Pin verde hoja con una casa; borde punteado si la ubicación no está confirmada.
   useEffect(() => {
     const g = capaBarrios.current;
     if (!g) return;
     g.clearLayers();
-    if (!capas.barrios) return;
+    if (!capas.barrios || modo === "calor") return;
     const max = Math.max(0, ...barrios.map((b) => b.personas));
     for (const b of barrios) {
       if (!barrioUbicado(b) || (ubicando?.tipo === "barrio" && ubicando.clave === b.nombre)) continue;
@@ -199,7 +209,18 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, selecc
       });
       g.addLayer(c);
     }
-  }, [barrios, capas.barrios, seleccion, ubicando?.tipo, ubicando?.clave]);
+  }, [barrios, capas.barrios, modo, seleccion, ubicando?.tipo, ubicando?.clave]);
+
+  // Capa de calor: encima de las comunas, debajo de los pines.
+  useEffect(() => {
+    const m = mapa.current;
+    const c = capaCalor.current;
+    if (!m || !c) return;
+    if (modo === "calor") {
+      c.definir(calor);
+      if (!m.hasLayer(c)) c.addTo(m);
+    } else if (m.hasLayer(c)) m.removeLayer(c);
+  }, [modo, calor]);
 
   // Modo ubicar/mover: un punto que se puede arrastrar.
   useEffect(() => {

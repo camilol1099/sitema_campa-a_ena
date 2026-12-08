@@ -772,6 +772,40 @@ console.log("\nA. Acceso y seguridad");
     afirmar((await page.locator('img.leaflet-tile[src*="arcgisonline.com"]').count()) === 0, "quedó el satélite debajo de las calles");
   }, page);
 
+  await prueba("K5", "Mapa: «Calor» cambia los pines por manchas; elegir un líder deja solo a su gente", async () => {
+    await page.goto(`${BASE}/mapa`);
+    await page.waitForSelector(".pin-barrio", { timeout: 30000 });
+    const pinesTodos = await page.locator(".pin-barrio").count();
+    await page.getByRole("button", { name: "Calor", exact: true }).click();
+    await page.locator("canvas.capa-calor").waitFor({ state: "attached" });
+    afirmar((await page.locator(".pin-barrio").count()) === 0, "siguen los pines con el calor");
+    // La mancha tiene color: algún píxel pintado en el lienzo.
+    const pintado = await page.locator("canvas.capa-calor").evaluate((c) => {
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true;
+      return false;
+    });
+    afirmar(pintado, "la capa de calor está vacía");
+    await page.getByRole("button", { name: "Pines", exact: true }).click();
+    // El líder con más personas (según la base) y cuántas de ellas tienen barrio ubicado.
+    const filas = [];
+    for (let desde = 0; ; desde += 1000) {
+      const { data } = await sb.rpc("mapa_por_referente").range(desde, desde + 999);
+      filas.push(...data);
+      if (data.length < 1000) break;
+    }
+    const total = new Map();
+    for (const f of filas) total.set(f.referente_id, (total.get(f.referente_id) ?? 0) + Number(f.personas));
+    const [id, n] = [...total.entries()].sort((a, b) => b[1] - a[1])[0];
+    await page.getByRole("combobox", { name: "Líder", exact: true }).selectOption(id);
+    await page.getByText(`Solo las ${n.toLocaleString("es-CO")} personas`).waitFor();
+    const pinesLider = await page.locator(".pin-barrio").count();
+    afirmar(pinesLider > 0 && pinesLider < pinesTodos, `pines: ${pinesLider} con el líder, ${pinesTodos} con todos`);
+    await page.getByRole("button", { name: "Ver todos" }).click();
+    await page.waitForFunction((t) => document.querySelectorAll(".pin-barrio").length === t, pinesTodos);
+    return `${pinesLider} de ${pinesTodos} pines con el líder (${n} personas)`;
+  }, page);
+
   // =====================================================================
   console.log("\nJ. Eliminar");
   {

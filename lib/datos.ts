@@ -3,7 +3,7 @@ import { crearClienteServidor } from "@/lib/supabase/server";
 import { CATALOGOS, type Catalogo, type Catalogos } from "./catalogos";
 import { NOMBRE_SIN_LIDER } from "./sin-lider";
 import type { TipoReferente } from "./ejes";
-import type { BarrioBD, ComunaBD, PuestoBD } from "./mapa";
+import type { BarrioBD, ComunaBD, PorReferente, PuestoBD, ReferenteMapa } from "./mapa";
 import type {
   CifrasEje,
   EventoHistorial,
@@ -268,18 +268,48 @@ export const revision = cache(async (): Promise<Revision> => {
 // ---------------------------------------------------------------------------
 // Mapa: comunas (polígonos) y puestos de votación con su número de personas.
 // ---------------------------------------------------------------------------
-export async function datosMapa(): Promise<{ puestos: PuestoBD[]; comunas: ComunaBD[]; barrios: BarrioBD[] }> {
+/** Pide todas las filas de a 1.000 (el límite de la API). */
+async function porPaginas<T>(pedir: (desde: number, hasta: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
+  const filas: T[] = [];
+  for (let desde = 0; ; desde += 1000) {
+    const parte = revisar((await pedir(desde, desde + 999)) as { data: T[] | null; error: { message: string } | null });
+    filas.push(...parte);
+    if (parte.length < 1000) return filas;
+  }
+}
+
+export async function datosMapa(): Promise<{
+  puestos: PuestoBD[];
+  comunas: ComunaBD[];
+  barrios: BarrioBD[];
+  porReferente: PorReferente[];
+  referentes: ReferenteMapa[];
+}> {
   const supabase = await crearClienteServidor();
-  const [p, c, b] = await Promise.all([
+  const [p, c, b, r, refs] = await Promise.all([
     supabase.rpc("mapa_puestos"),
     supabase.from("comunas").select("nombre,geometria,fuente,nota").order("nombre"),
     supabase.rpc("mapa_barrios"),
+    porPaginas<PorReferente>((desde, hasta) => supabase.rpc("mapa_por_referente").range(desde, hasta)),
+    supabase.from("referentes").select("id,nombre,tipo").order("nombre"),
   ]);
   const puestos = revisar(p as { data: PuestoBD[] | null; error: { message: string } | null });
   const barrios = revisar(b as { data: BarrioBD[] | null; error: { message: string } | null });
+  const porReferente = r.map((x) => ({
+    ...x,
+    personas: Number(x.personas),
+  }));
+  // Solo los referentes que tienen personas, con su total.
+  const total = new Map<string, number>();
+  for (const x of porReferente) total.set(x.referente_id, (total.get(x.referente_id) ?? 0) + x.personas);
+  const referentes = revisar(refs as { data: Omit<ReferenteMapa, "personas">[] | null; error: { message: string } | null })
+    .filter((x) => total.has(x.id))
+    .map((x) => ({ ...x, personas: total.get(x.id)! }));
   return {
     puestos: puestos.map((x) => ({ ...x, personas: Number(x.personas) })),
     comunas: revisar(c as { data: ComunaBD[] | null; error: { message: string } | null }),
     barrios: barrios.map((x) => ({ ...x, personas: Number(x.personas) })).filter((x) => x.personas > 0),
+    porReferente,
+    referentes,
   };
 }

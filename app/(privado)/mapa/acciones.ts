@@ -15,6 +15,8 @@ export type PersonaDePuesto = {
   mesa: number | null;
   barrio: string | null;
   lider: string | null;
+  /** Referentes con vínculo activo (para el filtro por líder del mapa). */
+  referentes: string[];
   href: string;
 };
 
@@ -44,7 +46,8 @@ export async function personasDePuesto(nombres: string[]): Promise<PersonaDePues
   };
   return (data as unknown as Fila[]).map((p) => {
     const r = p.vinculos.find((v) => v.activo && v.referente)?.referente ?? null;
-    return { id: p.id, nombre: p.nombre, mesa: p.mesa, barrio: p.barrio, lider: r?.nombre ?? null, href: rutaPersona(p.id, r) };
+    const activos = p.vinculos.filter((v) => v.activo && v.referente).map((v) => v.referente!.id);
+    return { id: p.id, nombre: p.nombre, mesa: p.mesa, barrio: p.barrio, lider: r?.nombre ?? null, referentes: activos, href: rutaPersona(p.id, r) };
   });
 }
 
@@ -115,7 +118,8 @@ export async function personasDeBarrio(nombres: string[]): Promise<PersonaDePues
   };
   return (data as unknown as Fila[]).map((p) => {
     const r = p.vinculos.find((v) => v.activo && v.referente)?.referente ?? null;
-    return { id: p.id, nombre: p.nombre, mesa: p.mesa, barrio: p.barrio, lider: r?.nombre ?? null, href: rutaPersona(p.id, r) };
+    const activos = p.vinculos.filter((v) => v.activo && v.referente).map((v) => v.referente!.id);
+    return { id: p.id, nombre: p.nombre, mesa: p.mesa, barrio: p.barrio, lider: r?.nombre ?? null, referentes: activos, href: rutaPersona(p.id, r) };
   });
 }
 

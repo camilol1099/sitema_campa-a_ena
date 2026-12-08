@@ -19,18 +19,21 @@ import {
   RURAL,
   agruparPuestos,
   barrioUbicado,
+  filtrarPorReferente,
   personasPorComuna,
   ubicado,
   vivenPorComuna,
   type BarrioBD,
   type ComunaBD,
   type PuestoBD,
+  type PorReferente,
   type PuestoMapa,
+  type ReferenteMapa,
 } from "@/lib/mapa";
 import { useToast } from "../toast";
 import { sinTildes } from "@/lib/filtros";
 import { BarraAvance, Filtros, IconoBuscar, Pildora, Vacio, Vidrio, claseBoton } from "../ui";
-import type { Fondo, Seleccion, Ubicando } from "./lienzo";
+import type { Fondo, Modo, Seleccion, Ubicando } from "./lienzo";
 
 // Leaflet usa el navegador (window): se carga solo en el cliente.
 const Lienzo = dynamic(() => import("./lienzo"), {
@@ -42,16 +45,36 @@ type Vista = "comunas" | "barrios" | "puestos" | "pendientes";
 type Criterio = "viven" | "votan";
 
 export default function MapaCampana({
-  puestos: crudos,
+  puestos: todosLosPuestos,
   comunas,
-  barrios,
+  barrios: todosLosBarrios,
+  porReferente,
+  referentes,
 }: {
   puestos: PuestoBD[];
   comunas: ComunaBD[];
   barrios: BarrioBD[];
+  porReferente: PorReferente[];
+  referentes: ReferenteMapa[];
 }) {
+  // Filtro por líder: "" = todos. Con un líder, barrios y puestos cuentan solo sus personas.
+  const [lider, setLider] = useState("");
+  const liderSel = referentes.find((r) => r.id === lider) ?? null;
+  const { barrios, puestos: crudos } = useMemo(
+    () => (lider ? filtrarPorReferente(todosLosBarrios, todosLosPuestos, porReferente, lider) : { barrios: todosLosBarrios, puestos: todosLosPuestos }),
+    [lider, todosLosBarrios, todosLosPuestos, porReferente],
+  );
   const puestos = useMemo(() => agruparPuestos(crudos), [crudos]);
   const [criterio, setCriterio] = useState<Criterio>("viven");
+  const [modo, setModo] = useState<Modo>("pines");
+  // Capa de calor: por barrio (dónde viven) o por puesto (dónde votan), solo los que están en el mapa.
+  const calor = useMemo(
+    () =>
+      criterio === "viven"
+        ? barrios.filter(barrioUbicado).map((b) => ({ lat: b.lat!, lon: b.lon!, peso: b.personas }))
+        : puestos.filter(ubicado).map((p) => ({ lat: p.lat!, lon: p.lon!, peso: p.personas })),
+    [criterio, barrios, puestos],
+  );
   const nombresComunas = useMemo(() => comunas.map((c) => c.nombre), [comunas]);
   const porVoto = useMemo(() => personasPorComuna(puestos, nombresComunas), [puestos, nombresComunas]);
   const porVivienda = useMemo(() => vivenPorComuna(barrios, nombresComunas), [barrios, nombresComunas]);
@@ -60,6 +83,10 @@ export default function MapaCampana({
     () => comunas.map((c) => ({ ...c, personas: porComuna.find((x) => x.nombre === c.nombre)?.personas ?? 0 })),
     [comunas, porComuna],
   );
+  // Con un líder: cuántas de sus personas no tienen barrio (o puesto) y no salen en el mapa.
+  const sinDato = liderSel
+    ? liderSel.personas - (criterio === "viven" ? barrios : puestos).reduce((s, x) => s + x.personas, 0)
+    : 0;
   const puestosPendientes = puestos.filter((p) => !ubicado(p));
   const barriosPendientes = barrios.filter((b) => !barrioUbicado(b));
   const barriosSinConfirmar = barrios.filter((b) => barrioUbicado(b) && !b.confirmada);
@@ -94,29 +121,44 @@ export default function MapaCampana({
           puestos={puestos}
           barrios={barrios}
           capas={capas}
+          modo={modo}
+          calor={calor}
           seleccion={seleccion}
           ubicando={ubicando}
           alSeleccionar={elegir}
           alElegirPunto={(punto) => setUbicando((u) => (u ? { ...u, punto } : u))}
         />
-        <Leyenda criterio={criterio} />
-        <div role="group" aria-label="Fondo del mapa" className="absolute top-3 right-3 z-[500] flex rounded-ctl bg-white/95 p-1 shadow-md">
-          {(
-            [
+        <Leyenda criterio={criterio} modo={modo} />
+        <div className="absolute top-3 right-3 z-[500] flex flex-wrap justify-end gap-2">
+          {modo === "calor" && (
+            <Botonera
+              etiqueta="Calor según"
+              valor={criterio}
+              alCambiar={setCriterio}
+              opciones={[
+                ["viven", "Dónde viven"],
+                ["votan", "Dónde votan"],
+              ]}
+            />
+          )}
+          <Botonera
+            etiqueta="Cómo ver barrios y puestos"
+            valor={modo}
+            alCambiar={setModo}
+            opciones={[
+              ["pines", "Pines"],
+              ["calor", "Calor"],
+            ]}
+          />
+          <Botonera
+            etiqueta="Fondo del mapa"
+            valor={fondo}
+            alCambiar={setFondo}
+            opciones={[
               ["mapa", "Mapa"],
               ["satelite", "Satélite"],
-            ] as const
-          ).map(([k, t]) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={fondo === k}
-              onClick={() => setFondo(k)}
-              className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] font-semibold transition ${fondo === k ? "bg-brand text-white" : "text-muted hover:text-ink"}`}
-            >
-              {t}
-            </button>
-          ))}
+            ]}
+          />
         </div>
         {ubicando && (
           <div className="absolute top-14 right-3 left-14 z-[500] rounded-ctl bg-[rgba(16,32,14,.88)] px-4 py-2.5 text-[14px] text-white shadow-lg">
@@ -128,6 +170,33 @@ export default function MapaCampana({
       </Vidrio>
 
       <Vidrio fuerte className="flex max-h-[calc(100dvh-190px)] min-h-0 flex-col gap-3 overflow-hidden rounded-pane p-4 max-[1100px]:max-h-none">
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] font-bold tracking-[.06em] text-muted uppercase">Líder</span>
+          <select
+            aria-label="Líder"
+            value={lider}
+            onChange={(e) => {
+              setLider(e.target.value);
+              elegir(null);
+            }}
+            className={`h-[42px] cursor-pointer rounded-ctl px-3 text-[14px] text-ink outline-none focus:ring-2 focus:ring-brand-2/55 ${lider ? "bg-brand-2/15 font-semibold" : "bg-neu shadow-neu-in"}`}
+          >
+            <option value="">Todos los líderes</option>
+            {referentes.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.nombre} ({fmt(r.personas)})
+              </option>
+            ))}
+          </select>
+        </label>
+        {liderSel && (
+          <p className="-mt-1 flex items-center justify-between gap-2 text-[13px] text-muted">
+            <span>Solo las {fmt(liderSel.personas)} personas de {liderSel.nombre}.</span>
+            <button type="button" className={claseBoton("sec", "sm")} onClick={() => setLider("")}>
+              Ver todos
+            </button>
+          </p>
+        )}
         <div className="flex flex-wrap gap-2" role="group" aria-label="Capas del mapa">
           {(
             [
@@ -163,6 +232,7 @@ export default function MapaCampana({
               etiquetaFuente="Ubicación de OpenStreetMap, sin confirmar"
               variantes={puestoSel.nombres.length}
               cargar={() => personasDePuesto(puestoSel.nombres)}
+              soloDe={lider}
               ubicando={ubicando?.tipo === "puesto" && ubicando.clave === puestoSel.clave ? ubicando : null}
               alUbicar={(punto) => setUbicando({ tipo: "puesto", clave: puestoSel.clave, punto })}
               alCancelar={() => setUbicando(null)}
@@ -183,6 +253,7 @@ export default function MapaCampana({
               nota={barrioSel.nota}
               variantes={barrioSel.nombres.length}
               cargar={() => personasDeBarrio(barrioSel.nombres)}
+              soloDe={lider}
               ubicando={ubicando?.tipo === "barrio" && ubicando.clave === barrioSel.nombre ? ubicando : null}
               alUbicar={(punto) => setUbicando({ tipo: "barrio", clave: barrioSel.nombre, punto })}
               alCancelar={() => setUbicando(null)}
@@ -251,9 +322,14 @@ export default function MapaCampana({
                       alElegir: c.nombre === RURAL ? undefined : () => elegir({ tipo: "comuna", nombre: c.nombre }),
                     }))}
                     pie={
-                      sinUbicar > 0
+                      [
+                        sinDato > 0 ? `${fmt(sinDato)} de sus personas no tienen ${criterio === "viven" ? "barrio" : "puesto de votación"} registrado.` : "",
+                        sinUbicar > 0
                         ? `${fmt(sinUbicar)} personas ${criterio === "viven" ? "viven en barrios" : "votan en puestos"} que aún no están en el mapa (pestaña «Por ubicar»).`
-                        : undefined
+                        : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
                     }
                   />
                 </>
@@ -351,7 +427,44 @@ function lugarDeBarrio(b: BarrioBD) {
   return "Por ubicar";
 }
 
-function Leyenda({ criterio }: { criterio: Criterio }) {
+/** Grupo de botones sobre el mapa (fondo, pines/calor, viven/votan). */
+function Botonera<T extends string>({
+  etiqueta,
+  valor,
+  alCambiar,
+  opciones,
+}: {
+  etiqueta: string;
+  valor: T;
+  alCambiar: (v: T) => void;
+  opciones: [T, string][];
+}) {
+  return (
+    <div role="group" aria-label={etiqueta} className="flex rounded-ctl bg-white/95 p-1 shadow-md">
+      {opciones.map(([k, t]) => (
+        <button
+          key={k}
+          type="button"
+          aria-pressed={valor === k}
+          onClick={() => alCambiar(k)}
+          className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] font-semibold transition ${valor === k ? "bg-brand text-white" : "text-muted hover:text-ink"}`}
+        >
+          {t}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Leyenda({ criterio, modo }: { criterio: Criterio; modo: Modo }) {
+  if (modo === "calor")
+    return (
+      <div className="absolute bottom-3 left-3 z-[500] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
+        <b className="font-semibold">Dónde hay más personas ({criterio === "viven" ? "dónde viven" : "dónde votan"})</b>
+        <div className="my-1 h-2.5 w-48" style={{ background: "linear-gradient(90deg, #48a733, #f2b233, #e8431e)" }} />
+        <span className="text-muted">pocas → muchas</span>
+      </div>
+    );
   return (
     <div className="absolute bottom-3 left-3 z-[500] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
       <b className="font-semibold">Personas por comuna ({criterio === "viven" ? "dónde viven" : "dónde votan"})</b>
@@ -546,6 +659,7 @@ function FichaLugar({
   nota,
   variantes,
   cargar,
+  soloDe,
   ubicando,
   alUbicar,
   alCancelar,
@@ -564,6 +678,8 @@ function FichaLugar({
   nota?: string | null;
   variantes: number;
   cargar: () => Promise<PersonaDePuesto[] | null>;
+  /** Id del líder elegido en el mapa: la lista muestra solo sus personas. */
+  soloDe: string;
   ubicando: { punto: [number, number] | null } | null;
   alUbicar: (punto: [number, number] | null) => void;
   alCancelar: () => void;
@@ -664,7 +780,7 @@ function FichaLugar({
           <p className="py-4 text-[13px] text-muted">{error ? "" : "Cargando…"}</p>
         ) : (
           <ul className="mt-1 flex flex-col">
-            {personas.map((x) => (
+            {personas.filter((x) => !soloDe || x.referentes.includes(soloDe)).map((x) => (
               <li key={x.id}>
                 <Link href={x.href} className="flex items-baseline justify-between gap-3 rounded-[10px] px-2 py-1.5 text-[13.5px] hover:bg-white hover:shadow-neu-out-sm">
                   <span className="min-w-0 truncate font-medium">{x.nombre}</span>

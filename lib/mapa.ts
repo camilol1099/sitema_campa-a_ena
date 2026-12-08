@@ -164,3 +164,29 @@ export function vivenPorComuna(barrios: BarrioBD[], comunas: string[]) {
   lista.sort((a, b) => b.personas - a.personas || a.nombre.localeCompare(b.nombre, "es", { numeric: true }));
   return { lista, sinUbicar };
 }
+
+// ---------------------------------------------------------------------------
+// Filtro por líder (parte 3)
+// ---------------------------------------------------------------------------
+/** Personas de un referente por barrio y puesto (vínculos activos), tal como vienen escritos. */
+export type PorReferente = { referente_id: string; barrio: string | null; puesto: string | null; personas: number };
+
+export type ReferenteMapa = { id: string; nombre: string; tipo: string; personas: number };
+
+/** Barrios y puestos con solo las personas de un referente (los que quedan en cero se quitan). */
+export function filtrarPorReferente(barrios: BarrioBD[], puestos: PuestoBD[], filas: PorReferente[], referenteId: string) {
+  const porBarrio = new Map<string, number>();
+  const porPuesto = new Map<string, number>();
+  for (const f of filas) {
+    if (f.referente_id !== referenteId) continue;
+    if (f.barrio) porBarrio.set(f.barrio, (porBarrio.get(f.barrio) ?? 0) + f.personas);
+    if (f.puesto) porPuesto.set(f.puesto, (porPuesto.get(f.puesto) ?? 0) + f.personas);
+  }
+  return {
+    barrios: barrios
+      .map((b) => ({ ...b, personas: b.nombres.reduce((s, n) => s + (porBarrio.get(n) ?? 0), 0) }))
+      .filter((b) => b.personas > 0)
+      .sort((a, b) => b.personas - a.personas || a.nombre.localeCompare(b.nombre)),
+    puestos: puestos.map((p) => ({ ...p, personas: porPuesto.get(p.nombre) ?? 0 })),
+  };
+}

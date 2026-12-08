@@ -152,7 +152,7 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   Cada 6 horas son ~124 al mes. No bajar de cada hora (~744) sin consultarlo; si se pasa, Vercel bloquea las
   ejecuciones hasta el siguiente periodo.
 - Sin sesión, las rutas `/api/*` responden 401 con un mensaje (no redirigen al login).
-- **Pruebas de aceptación** (`scripts/aceptacion.mjs`, `npm run test:aceptacion`): 42 pruebas en un navegador real
+- **Pruebas de aceptación** (`scripts/aceptacion.mjs`, `npm run test:aceptacion`): 43 pruebas en un navegador real
   contra la app en `localhost:3107` (o la URL que se le pase). Crean y borran registros "Prueba Aceptacion …"
   (cédulas 91003…) en la base real y dejan rastro en el historial. Correrlas antes de cada despliegue.
 
@@ -168,7 +168,11 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   Respuestas de OSM en caché en `data/osm/`. A OSM solo se envían nombres de lugares, nunca datos de personas.
 - Las cifras por comuna son **por dónde votan** (puesto), no por dónde viven. Nombres de puesto que solo cambian en
   mayúsculas o tildes se muestran como uno (`agruparPuestos` en `lib/mapa.ts`), sin cambiar los datos.
-- Pendiente: parte 3 (capa de calor y filtro por líder).
+- Parte 3 (2026-12-08): botón «Pines / Calor» sobre el mapa. La capa de calor (`components/mapa/calor.ts`, sin librerías)
+  pinta manchas de verde a rojo por barrio («Dónde viven») o por puesto («Dónde votan»); solo cuenta lo que tiene punto.
+  Selector «Líder» en el panel: `mapa_por_referente()` (vínculos activos, solo cifras por barrio y puesto, más de 1.000 filas:
+  se pide por páginas) y `filtrarPorReferente` en `lib/mapa.ts`; pines, calor, comunas y listas «Quiénes viven/votan aquí»
+  muestran solo la gente de ese líder, y se avisa cuántas no tienen barrio o puesto.
 
 ## Mapa (parte 2: barrios, desde el 2026-12-07)
 
