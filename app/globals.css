@@ -316,3 +316,6 @@ body {
   border-radius: 50%; background: var(--accent); border: 3px solid #fff;
   box-shadow: 0 0 0 4px rgba(232, 67, 30, .3), 0 4px 10px rgba(0, 0, 0, .3); cursor: grab;
 }
+
+/* Sobre el satélite, las etiquetas de comunas van en blanco con sombra oscura. */
+.mapa-satelite .leaflet-tooltip.etiqueta-comuna { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }

@@ -3,7 +3,7 @@ import { crearClienteServidor } from "@/lib/supabase/server";
 import { CATALOGOS, type Catalogo, type Catalogos } from "./catalogos";
 import { NOMBRE_SIN_LIDER } from "./sin-lider";
 import type { TipoReferente } from "./ejes";
-import type { ComunaBD, PuestoBD } from "./mapa";
+import type { BarrioBD, ComunaBD, PuestoBD } from "./mapa";
 import type {
   CifrasEje,
   EventoHistorial,
@@ -268,15 +268,18 @@ export const revision = cache(async (): Promise<Revision> => {
 // ---------------------------------------------------------------------------
 // Mapa: comunas (polígonos) y puestos de votación con su número de personas.
 // ---------------------------------------------------------------------------
-export async function datosMapa(): Promise<{ puestos: PuestoBD[]; comunas: ComunaBD[] }> {
+export async function datosMapa(): Promise<{ puestos: PuestoBD[]; comunas: ComunaBD[]; barrios: BarrioBD[] }> {
   const supabase = await crearClienteServidor();
-  const [p, c] = await Promise.all([
+  const [p, c, b] = await Promise.all([
     supabase.rpc("mapa_puestos"),
     supabase.from("comunas").select("nombre,geometria,fuente,nota").order("nombre"),
+    supabase.rpc("mapa_barrios"),
   ]);
   const puestos = revisar(p as { data: PuestoBD[] | null; error: { message: string } | null });
+  const barrios = revisar(b as { data: BarrioBD[] | null; error: { message: string } | null });
   return {
     puestos: puestos.map((x) => ({ ...x, personas: Number(x.personas) })),
     comunas: revisar(c as { data: ComunaBD[] | null; error: { message: string } | null }),
+    barrios: barrios.map((x) => ({ ...x, personas: Number(x.personas) })).filter((x) => x.personas > 0),
   };
 }

@@ -3,33 +3,48 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
-import { colorPorCantidad, radioPorCantidad, ubicado, type ComunaBD, type PuestoMapa } from "@/lib/mapa";
+import { barrioUbicado, colorPorCantidad, radioPorCantidad, ubicado, type BarrioBD, type ComunaBD, type PuestoMapa } from "@/lib/mapa";
 
 // Mapa de OpenStreetMap con Leaflet. Solo dibuja: el estado vive en MapaCampana.
 
-export type Seleccion = { tipo: "puesto"; clave: string } | { tipo: "comuna"; nombre: string } | null;
+export type Seleccion =
+  | { tipo: "puesto"; clave: string }
+  | { tipo: "comuna"; nombre: string }
+  | { tipo: "barrio"; nombre: string }
+  | null;
+
+/** Lo que se está ubicando o moviendo: un puesto (por su clave) o un barrio (por su nombre). */
+export type Ubicando = { tipo: "puesto" | "barrio"; clave: string; punto: [number, number] | null };
+
+export type Fondo = "mapa" | "satelite";
 
 type Props = {
+  /** Fondo del mapa: calles (OpenStreetMap) o satélite (Esri). */
+  fondo: Fondo;
   comunas: (ComunaBD & { personas: number })[];
   puestos: PuestoMapa[];
-  capas: { comunas: boolean; puestos: boolean };
+  barrios: BarrioBD[];
+  capas: { comunas: boolean; puestos: boolean; barrios: boolean };
   seleccion: Seleccion;
-  /** Modo de ubicar o mover un puesto: muestra un punto que se puede arrastrar. */
-  ubicando: { clave: string; punto: [number, number] | null } | null;
+  /** Modo de ubicar o mover: muestra un punto que se puede arrastrar. */
+  ubicando: Ubicando | null;
   alSeleccionar: (s: Seleccion) => void;
   alElegirPunto: (p: [number, number]) => void;
 };
 
 const CENTRO: L.LatLngExpression = [10.468, -73.255];
 const VERDE = "#214820";
+const HOJA = "#48a733";
 
 const escapar = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
+export default function Lienzo({ fondo, comunas, puestos, barrios, capas, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const capaComunas = useRef<L.LayerGroup | null>(null);
+  const fondos = useRef<Record<Fondo, L.Layer> | null>(null);
   const capaPuestos = useRef<L.LayerGroup | null>(null);
+  const capaBarrios = useRef<L.LayerGroup | null>(null);
   const capaUbicar = useRef<L.LayerGroup | null>(null);
   // Funciones más recientes, para los eventos de Leaflet (que se registran una vez).
   const cb = useRef({ alSeleccionar, alElegirPunto, ubicando });
@@ -41,11 +56,24 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
   useEffect(() => {
     if (!caja.current || mapa.current) return;
     const m = L.map(caja.current, { zoomControl: true, attributionControl: true, minZoom: 9, maxZoom: 19 }).setView(CENTRO, 13);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    }).addTo(m);
+    fondos.current = {
+      mapa: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }),
+      // Satélite de Esri (World Imagery) con los nombres de lugares encima.
+      satelite: L.layerGroup([
+        L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+          maxZoom: 19,
+          attribution: "Esri, Vantor, Earthstar Geographics, and the GIS User Community",
+        }),
+        L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", {
+          maxZoom: 19,
+        }),
+      ]),
+    };
     capaComunas.current = L.layerGroup().addTo(m);
+    capaBarrios.current = L.layerGroup().addTo(m);
     capaPuestos.current = L.layerGroup().addTo(m);
     capaUbicar.current = L.layerGroup().addTo(m);
     m.on("click", (e: L.LeafletMouseEvent) => {
@@ -57,6 +85,19 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
       mapa.current = null;
     };
   }, []);
+
+  // Fondo: calles o satélite.
+  useEffect(() => {
+    const m = mapa.current;
+    const f = fondos.current;
+    if (!m || !f) return;
+    const otro: Fondo = fondo === "mapa" ? "satelite" : "mapa";
+    m.removeLayer(f[otro]);
+    f[fondo].addTo(m);
+    // El fondo va debajo de comunas, barrios y puestos.
+    (f[fondo] as L.Layer & { bringToBack?: () => void }).bringToBack?.();
+    m.getContainer().classList.toggle("mapa-satelite", fondo === "satelite");
+  }, [fondo]);
 
   // Comunas: color según personas.
   useEffect(() => {
@@ -73,7 +114,8 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
           weight: sel ? 3 : 1.4,
           dashArray: c.fuente === "calculada" ? "6 5" : undefined,
           fillColor: colorPorCantidad(c.personas, max),
-          fillOpacity: sel ? 0.55 : 0.38,
+          // Sobre el satélite, más transparente para que se vean las casas.
+          fillOpacity: fondo === "satelite" ? (sel ? 0.35 : 0.18) : sel ? 0.55 : 0.38,
         },
       });
       capa.bindTooltip(`<b>${escapar(c.nombre)}</b><br>${c.personas.toLocaleString("es-CO")} personas`, {
@@ -88,7 +130,7 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
       });
       g.addLayer(capa);
     }
-  }, [comunas, capas.comunas, seleccion]);
+  }, [comunas, capas.comunas, seleccion, fondo]);
 
   // Puestos: círculo más grande cuantas más personas; borde punteado si no está confirmado.
   useEffect(() => {
@@ -98,7 +140,7 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
     if (!capas.puestos) return;
     const max = Math.max(0, ...puestos.map((p) => p.personas));
     for (const p of puestos) {
-      if (!ubicado(p) || ubicando?.clave === p.clave) continue;
+      if (!ubicado(p) || (ubicando?.tipo === "puesto" && ubicando.clave === p.clave)) continue;
       const sel = seleccion?.tipo === "puesto" && seleccion.clave === p.clave;
       const c = L.circleMarker([p.lat!, p.lon!], {
         radius: radioPorCantidad(p.personas, max),
@@ -123,7 +165,35 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
         }).addTo(g);
       }
     }
-  }, [puestos, capas.puestos, seleccion, ubicando?.clave]);
+  }, [puestos, capas.puestos, seleccion, ubicando?.tipo, ubicando?.clave]);
+
+  // Barrios: dónde VIVE la gente. Verde hoja; borde punteado si la ubicación no está confirmada.
+  useEffect(() => {
+    const g = capaBarrios.current;
+    if (!g) return;
+    g.clearLayers();
+    if (!capas.barrios) return;
+    const max = Math.max(0, ...barrios.map((b) => b.personas));
+    for (const b of barrios) {
+      if (!barrioUbicado(b) || (ubicando?.tipo === "barrio" && ubicando.clave === b.nombre)) continue;
+      const sel = seleccion?.tipo === "barrio" && seleccion.nombre === b.nombre;
+      const c = L.circleMarker([b.lat!, b.lon!], {
+        radius: radioPorCantidad(b.personas, max, 5, 22),
+        color: sel ? "#e8431e" : "#ffffff",
+        weight: sel ? 4 : 1.5,
+        dashArray: b.confirmada ? undefined : "3 3",
+        fillColor: HOJA,
+        fillOpacity: 0.75,
+        bubblingMouseEvents: false,
+      });
+      c.bindTooltip(`<b>${escapar(b.nombre)}</b><br>${b.personas} ${b.personas === 1 ? "persona vive" : "personas viven"} aquí`, { direction: "top" });
+      c.on("click", (e: L.LeafletMouseEvent) => {
+        if (cb.current.ubicando) cb.current.alElegirPunto([e.latlng.lat, e.latlng.lng]);
+        else cb.current.alSeleccionar({ tipo: "barrio", nombre: b.nombre });
+      });
+      g.addLayer(c);
+    }
+  }, [barrios, capas.barrios, seleccion, ubicando?.tipo, ubicando?.clave]);
 
   // Modo ubicar/mover: un punto que se puede arrastrar.
   useEffect(() => {
@@ -151,6 +221,9 @@ export default function Lienzo({ comunas, puestos, capas, seleccion, ubicando, a
     if (seleccion.tipo === "puesto") {
       const p = puestos.find((x) => x.clave === seleccion.clave);
       if (p && ubicado(p)) m.flyTo([p.lat!, p.lon!], Math.max(m.getZoom(), 15), { duration: 0.6 });
+    } else if (seleccion.tipo === "barrio") {
+      const b = barrios.find((x) => x.nombre === seleccion.nombre);
+      if (b && barrioUbicado(b)) m.flyTo([b.lat!, b.lon!], Math.max(m.getZoom(), 15), { duration: 0.6 });
     } else {
       const c = comunas.find((x) => x.nombre === seleccion.nombre);
       if (c) m.flyToBounds(L.geoJSON(c.geometria).getBounds(), { padding: [30, 30], duration: 0.6 });

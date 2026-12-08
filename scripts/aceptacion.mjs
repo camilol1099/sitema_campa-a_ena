@@ -727,6 +727,51 @@ console.log("\nA. Acceso y seguridad");
     }
   }, page);
 
+  await prueba("K3", "Mapa: buscar un barrio, ver quiénes viven ahí; ubicarlo con un clic lo guarda (y se restaura)", async () => {
+    const { data: barrios } = await sb.rpc("mapa_barrios");
+    const candidato = barrios.find((b) => b.lat === null && !b.confirmada && b.personas > 0 && b.personas < 40);
+    if (!candidato) return "omitida: no hay barrios sin punto";
+    const { data: antes } = await sb.from("barrios").select("lat,lon,comuna,ubicacion_fuente,ubicacion_confirmada,ubicacion_nota,ubicado_at").eq("nombre", candidato.nombre).single();
+    try {
+      await page.getByRole("button", { name: "Volver a la lista" }).click().catch(() => {});
+      await page.getByRole("button", { name: "Barrios", exact: true }).last().click();
+      // El buscador del panel deja solo los barrios que coinciden (sin tildes ni mayúsculas).
+      await page.getByRole("searchbox", { name: "Buscar barrio" }).fill(candidato.nombre.toUpperCase());
+      const visibles = await page.locator("section li button span span.font-medium").allInnerTexts();
+      afirmar(visibles.length >= 1 && visibles.length < barrios.filter((b) => b.personas > 0).length, `buscador: ${visibles.length} barrios`);
+      await page.locator("section li button", { has: page.locator(`span span:text-is("${candidato.nombre}")`) }).first().click();
+      await page.getByText("Quiénes viven aquí").waitFor();
+      await page.locator("section ul li a").first().waitFor();
+      const filas = await page.locator("section ul li a").count();
+      afirmar(filas === Number(candidato.personas), `lista: ${filas} de ${candidato.personas}`);
+      await page.getByRole("button", { name: "Ubicar en el mapa" }).click();
+      await page.getByText("Haga clic en el mapa").waitFor();
+      const caja = await page.locator(".leaflet-container").boundingBox();
+      await page.mouse.click(caja.x + caja.width * 0.45, caja.y + caja.height * 0.55);
+      await page.getByRole("button", { name: "Guardar ubicación" }).click();
+      // "Mover el punto" solo aparece cuando el barrio ya quedó guardado (el aviso puede ser de la prueba anterior).
+      await page.getByRole("button", { name: "Mover el punto" }).waitFor();
+      const { data } = await sb.from("barrios").select("lat,lon,ubicacion_fuente,ubicacion_confirmada").eq("nombre", candidato.nombre).single();
+      afirmar(data.lat && data.ubicacion_fuente === "manual" && data.ubicacion_confirmada, `guardado: ${JSON.stringify(data)}`);
+      return `«${candidato.nombre}»: ${filas} personas`;
+    } finally {
+      await sb.from("barrios").update(antes).eq("nombre", candidato.nombre);
+    }
+  }, page);
+
+  await prueba("K4", "Mapa: el botón «Satélite» carga las imágenes de Esri y «Mapa» vuelve a las calles", async () => {
+    await page.goto(`${BASE}/mapa`);
+    await page.waitForSelector(".leaflet-tile-loaded", { timeout: 30000 });
+    await page.getByRole("button", { name: "Satélite", exact: true }).click();
+    await page.waitForSelector('img.leaflet-tile-loaded[src*="arcgisonline.com"]', { timeout: 30000 });
+    const calles = await page.locator('img.leaflet-tile[src*="openstreetmap.org"]').count();
+    afirmar(calles === 0, `quedaron ${calles} imágenes de calles debajo del satélite`);
+    afirmar((await page.locator(".leaflet-tooltip.etiqueta-comuna").count()) >= 6, "no se ven las comunas sobre el satélite");
+    await page.getByRole("button", { name: "Mapa", exact: true }).click();
+    await page.waitForSelector('img.leaflet-tile-loaded[src*="openstreetmap.org"]', { timeout: 30000 });
+    afirmar((await page.locator('img.leaflet-tile[src*="arcgisonline.com"]').count()) === 0, "quedó el satélite debajo de las calles");
+  }, page);
+
   // =====================================================================
   console.log("\nJ. Eliminar");
   {

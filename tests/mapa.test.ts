@@ -8,6 +8,7 @@ import {
   personasPorComuna,
   puntoEnComuna,
   radioPorCantidad,
+  vivenPorComuna,
   type PuestoBD,
 } from '@/lib/mapa'
 
@@ -87,5 +88,29 @@ describe('puntoEnComuna', () => {
     const comunas = [{ nombre: 'Comuna 1', geometria: cuadro }]
     expect(comunaDe(2, 2, comunas)).toBe('Comuna 1')
     expect(comunaDe(20, 20, comunas)).toBeNull()
+  })
+})
+
+describe('vivenPorComuna', () => {
+  const b = (nombre: string, personas: number, extra: Partial<import('@/lib/mapa').BarrioBD> = {}) => ({
+    nombre, nombres: [nombre], personas, lat: null, lon: null, comuna: null, fuente: null, confirmada: false, nota: null, ...extra,
+  }) as import('@/lib/mapa').BarrioBD
+  it('cuenta por la comuna del barrio aunque no tenga punto; rural si tiene punto sin comuna; el resto sin ubicar', () => {
+    const r = vivenPorComuna(
+      [
+        b('Dangond', 30, { comuna: 'Comuna 4' }),
+        b('Panamá', 31, { comuna: 'Comuna 4', lat: 1, lon: 1 }),
+        b('Camperucho', 35, { lat: 10.08, lon: -73.7 }),
+        b('Sin datos', 9),
+        b('Vacío', 0, { comuna: 'Comuna 1' }),
+      ],
+      ['Comuna 1', 'Comuna 4'],
+    )
+    expect(r.lista).toEqual([
+      { nombre: 'Comuna 4', personas: 61 },
+      { nombre: RURAL, personas: 35 },
+      { nombre: 'Comuna 1', personas: 0 },
+    ])
+    expect(r.sinUbicar).toBe(9)
   })
 })

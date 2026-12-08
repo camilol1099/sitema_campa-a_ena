@@ -168,8 +168,33 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   Respuestas de OSM en caché en `data/osm/`. A OSM solo se envían nombres de lugares, nunca datos de personas.
 - Las cifras por comuna son **por dónde votan** (puesto), no por dónde viven. Nombres de puesto que solo cambian en
   mayúsculas o tildes se muestran como uno (`agruparPuestos` en `lib/mapa.ts`), sin cambiar los datos.
-- Pendiente: parte 2 (barrios con el asistente: unificar nombres con aprobación del desarrollador, proponer
-  ubicación y comuna, confirmar en el mapa) y parte 3 (capa de calor y filtro por líder).
+- Pendiente: parte 3 (capa de calor y filtro por líder).
+
+## Mapa (parte 2: barrios, desde el 2026-12-07)
+
+- **Nombres unificados** (`barrios.igual_a`, un solo nivel, trigger `privado.barrio_un_nivel`): 436 nombres → 232 barrios,
+  aprobado por el desarrollador (grupos en `scripts/agrupar_barrios.py`; registro en `data/registro_barrios_unificados.md`).
+  Las personas conservan el barrio tal como venía; `mapa_barrios()` cuenta por el barrio principal.
+- **Comuna de cada barrio**: `scripts/comunas_barrios_wikipedia.py` (lista de la Alcaldía, Anuario 2005, en Wikipedia
+  «Anexo:Barrios de Valledupar»); el resto lo propone el asistente. La comuna cuenta aunque el barrio no tenga punto.
+- **Asistente ubicador** (`lib/ubicar-barrio.ts`, acción `ubicarBarrioConAsistente`): Claude Haiku con búsqueda web
+  (máx. 2 por barrio, `web_search_20250305` sin `user_location`: la API no acepta el país CO) y búsqueda en OpenStreetMap.
+  No inventa coordenadas; devuelve la comuna según sus fuentes. Si su punto es solo una estimación y cae en otra comuna,
+  se descarta el punto y queda la comuna. Todo queda **sin confirmar** (`ubicacion_fuente = 'asistente'`, nota con
+  fuentes) hasta que la administradora lo confirme o lo mueva. Unos 20 s y ~US$0,014 por barrio. Solo se envían
+  nombres de lugares, nunca datos de personas. `maxDuration = 120` en la página del mapa.
+- **Fondo «Mapa / Satélite»** (botón sobre el mapa): calles de OpenStreetMap o satélite de Esri World Imagery con nombres
+  de lugares (Reference/World_Boundaries_and_Places), crédito «Esri, Vantor, Earthstar Geographics, and the GIS User
+  Community». Imágenes de 3 a 5 años según Esri; licencia: Esri Master License Agreement (revisar antes de crecer el uso).
+  CSP: img-src incluye server.arcgisonline.com. Todo lo demás (comunas, barrios, puestos, ubicar con clic) funciona igual.
+- Comunas de 32 barrios más, revisadas a mano contra las páginas de Wikipedia de cada comuna (nota «Revisado a mano por
+  Claude Code»). A 2026-12-07: 883 de 1.132 personas con barrio ya cuentan en su comuna.
+- Puntos de barrios buscados sin el asistente (2026-12-07): etiquetas de barrios del mapa base de Esri (capa «City large scale»
+  de World_Basemap_v2, más parques/colegios con el nombre del barrio como pista) y conjuntos dibujados en OpenStreetMap.
+  Todos sin confirmar y con nota de la fuente. A esa fecha: 132 de 224 barrios con punto (951 personas), 980 de 1.132 en su comuna.
+- Botones del asistente en el mapa ocultos (`ASISTENTE_EN_MAPA = false` en `components/mapa/mapa-campana.tsx`) para no gastar créditos.
+- Mapa: capa de barrios (verde hoja), «Dónde viven / Dónde votan» por comuna, ficha del barrio con quiénes viven ahí,
+  y «Por ubicar» con el botón para ubicar los pendientes con el asistente (se puede detener).
 
 ## Eliminar registros (desde el 2026-11-10)
 

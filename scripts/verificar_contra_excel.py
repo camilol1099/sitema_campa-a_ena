@@ -39,10 +39,10 @@ def sesion():
     return url, {"apikey": key, "Authorization": f"Bearer {s['access_token']}"}
 
 
-def todo(url, cab, tabla, select, filtro=""):
+def todo(url, cab, tabla, select, filtro="", orden="id"):
     filas, desde = [], 0
     while True:
-        _, data, _ = imp.pedir("GET", f"{url}/rest/v1/{tabla}?select={select}{filtro}&order=id",
+        _, data, _ = imp.pedir("GET", f"{url}/rest/v1/{tabla}?select={select}{filtro}&order={orden}",
                                cabeceras={**cab, "Range-Unit": "items", "Range": f"{desde}-{desde + 999}"})
         filas += data
         if len(data) < 1000:

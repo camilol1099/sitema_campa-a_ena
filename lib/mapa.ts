@@ -128,3 +128,39 @@ export function puntoEnComuna(lon: number, lat: number, g: GeoJSON.Polygon | Geo
 export function comunaDe(lon: number, lat: number, comunas: Pick<ComunaBD, "nombre" | "geometria">[]) {
   return comunas.find((c) => puntoEnComuna(lon, lat, c.geometria))?.nombre ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// Barrios (parte 2)
+// ---------------------------------------------------------------------------
+export type BarrioBD = {
+  nombre: string;
+  /** Todas las formas en que aparece escrito (incluye el nombre principal). */
+  nombres: string[];
+  lat: number | null;
+  lon: number | null;
+  comuna: string | null;
+  fuente: "asistente" | "manual" | null;
+  confirmada: boolean;
+  nota: string | null;
+  personas: number;
+};
+
+export const barrioUbicado = (b: BarrioBD) => b.lat !== null && b.lon !== null;
+
+/** Personas por comuna según dónde VIVEN (el barrio ubicado). */
+export function vivenPorComuna(barrios: BarrioBD[], comunas: string[]) {
+  const total = new Map<string, number>(comunas.map((c) => [c, 0]));
+  let rural = 0;
+  let sinUbicar = 0;
+  for (const b of barrios) {
+    if (b.personas <= 0) continue;
+    // La comuna cuenta aunque el barrio aún no tenga punto en el mapa.
+    if (b.comuna) total.set(b.comuna, (total.get(b.comuna) ?? 0) + b.personas);
+    else if (barrioUbicado(b)) rural += b.personas;
+    else sinUbicar += b.personas;
+  }
+  const lista = [...total.entries()].map(([nombre, personas]) => ({ nombre, personas }));
+  if (rural) lista.push({ nombre: RURAL, personas: rural });
+  lista.sort((a, b) => b.personas - a.personas || a.nombre.localeCompare(b.nombre, "es", { numeric: true }));
+  return { lista, sinUbicar };
+}

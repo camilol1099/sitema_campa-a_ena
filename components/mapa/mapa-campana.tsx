@@ -2,18 +2,35 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
+  confirmarUbicacionBarrio,
   confirmarUbicacionPuesto,
+  guardarUbicacionBarrio,
   guardarUbicacionPuesto,
+  personasDeBarrio,
   personasDePuesto,
+  ubicarBarrioConAsistente,
   type PersonaDePuesto,
 } from "@/app/(privado)/mapa/acciones";
 import { fmt } from "@/lib/formato";
-import { ESCALA, RURAL, agruparPuestos, personasPorComuna, ubicado, type ComunaBD, type PuestoBD, type PuestoMapa } from "@/lib/mapa";
+import {
+  ESCALA,
+  RURAL,
+  agruparPuestos,
+  barrioUbicado,
+  personasPorComuna,
+  ubicado,
+  vivenPorComuna,
+  type BarrioBD,
+  type ComunaBD,
+  type PuestoBD,
+  type PuestoMapa,
+} from "@/lib/mapa";
 import { useToast } from "../toast";
-import { BarraAvance, Filtros, Pildora, Vacio, Vidrio, claseBoton } from "../ui";
-import type { Seleccion } from "./lienzo";
+import { sinTildes } from "@/lib/filtros";
+import { BarraAvance, Filtros, IconoBuscar, Pildora, Vacio, Vidrio, claseBoton } from "../ui";
+import type { Fondo, Seleccion, Ubicando } from "./lienzo";
 
 // Leaflet usa el navegador (window): se carga solo en el cliente.
 const Lienzo = dynamic(() => import("./lienzo"), {
@@ -21,27 +38,46 @@ const Lienzo = dynamic(() => import("./lienzo"), {
   loading: () => <div className="grid h-full place-items-center text-muted">Cargando el mapa…</div>,
 });
 
-type Vista = "comunas" | "puestos" | "pendientes";
+type Vista = "comunas" | "barrios" | "puestos" | "pendientes";
+type Criterio = "viven" | "votan";
 
-export default function MapaCampana({ puestos: crudos, comunas }: { puestos: PuestoBD[]; comunas: ComunaBD[] }) {
+export default function MapaCampana({
+  puestos: crudos,
+  comunas,
+  barrios,
+}: {
+  puestos: PuestoBD[];
+  comunas: ComunaBD[];
+  barrios: BarrioBD[];
+}) {
   const puestos = useMemo(() => agruparPuestos(crudos), [crudos]);
-  const { lista: porComuna, sinUbicar } = useMemo(
-    () => personasPorComuna(puestos, comunas.map((c) => c.nombre)),
-    [puestos, comunas],
-  );
+  const [criterio, setCriterio] = useState<Criterio>("viven");
+  const nombresComunas = useMemo(() => comunas.map((c) => c.nombre), [comunas]);
+  const porVoto = useMemo(() => personasPorComuna(puestos, nombresComunas), [puestos, nombresComunas]);
+  const porVivienda = useMemo(() => vivenPorComuna(barrios, nombresComunas), [barrios, nombresComunas]);
+  const { lista: porComuna, sinUbicar } = criterio === "viven" ? porVivienda : porVoto;
   const comunasConCifra = useMemo(
     () => comunas.map((c) => ({ ...c, personas: porComuna.find((x) => x.nombre === c.nombre)?.personas ?? 0 })),
     [comunas, porComuna],
   );
-  const pendientes = puestos.filter((p) => !ubicado(p));
-  const total = puestos.reduce((s, p) => s + p.personas, 0);
+  const puestosPendientes = puestos.filter((p) => !ubicado(p));
+  const barriosPendientes = barrios.filter((b) => !barrioUbicado(b));
+  const barriosSinConfirmar = barrios.filter((b) => barrioUbicado(b) && !b.confirmada);
 
-  const [capas, setCapas] = useState({ comunas: true, puestos: true });
+  // Buscador de barrios del panel: compara sin tildes ni mayúsculas, también con las formas
+  // en que venía escrito el barrio (variantes unificadas).
+  const [busqueda, setBusqueda] = useState("");
+  const texto = sinTildes(busqueda.trim());
+  const coincide = (b: BarrioBD) => !texto || [b.nombre, ...b.nombres].some((n) => sinTildes(n).includes(texto));
+
+  const [capas, setCapas] = useState({ comunas: true, barrios: true, puestos: true });
+  const [fondo, setFondo] = useState<Fondo>("mapa");
   const [vista, setVista] = useState<Vista>("comunas");
   const [seleccion, setSeleccion] = useState<Seleccion>(null);
-  const [ubicando, setUbicando] = useState<{ clave: string; punto: [number, number] | null } | null>(null);
+  const [ubicando, setUbicando] = useState<Ubicando | null>(null);
 
   const puestoSel = seleccion?.tipo === "puesto" ? puestos.find((p) => p.clave === seleccion.clave) ?? null : null;
+  const barrioSel = seleccion?.tipo === "barrio" ? barrios.find((b) => b.nombre === seleccion.nombre) ?? null : null;
   const comunaSel = seleccion?.tipo === "comuna" ? comunasConCifra.find((c) => c.nombre === seleccion.nombre) ?? null : null;
 
   const elegir = (s: Seleccion) => {
@@ -53,20 +89,40 @@ export default function MapaCampana({ puestos: crudos, comunas }: { puestos: Pue
     <div className="grid grid-cols-[minmax(0,1fr)_400px] gap-(--gap) max-[1100px]:grid-cols-1">
       <Vidrio className="relative h-[calc(100dvh-190px)] min-h-[520px] overflow-hidden rounded-pane max-[1100px]:h-[62dvh] max-[1100px]:min-h-[380px]">
         <Lienzo
+          fondo={fondo}
           comunas={comunasConCifra}
           puestos={puestos}
+          barrios={barrios}
           capas={capas}
           seleccion={seleccion}
           ubicando={ubicando}
           alSeleccionar={elegir}
           alElegirPunto={(punto) => setUbicando((u) => (u ? { ...u, punto } : u))}
         />
-        <Leyenda />
+        <Leyenda criterio={criterio} />
+        <div role="group" aria-label="Fondo del mapa" className="absolute top-3 right-3 z-[500] flex rounded-ctl bg-white/95 p-1 shadow-md">
+          {(
+            [
+              ["mapa", "Mapa"],
+              ["satelite", "Satélite"],
+            ] as const
+          ).map(([k, t]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={fondo === k}
+              onClick={() => setFondo(k)}
+              className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] font-semibold transition ${fondo === k ? "bg-brand text-white" : "text-muted hover:text-ink"}`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
         {ubicando && (
-          <div className="absolute top-3 right-3 left-14 z-[500] rounded-ctl bg-[rgba(16,32,14,.88)] px-4 py-2.5 text-[14px] text-white shadow-lg">
+          <div className="absolute top-14 right-3 left-14 z-[500] rounded-ctl bg-[rgba(16,32,14,.88)] px-4 py-2.5 text-[14px] text-white shadow-lg">
             {ubicando.punto
               ? "Puede arrastrar el punto para ajustarlo. Cuando esté bien, toque «Guardar ubicación»."
-              : "Haga clic en el mapa, en el sitio exacto donde queda el puesto."}
+              : `Haga clic en el mapa, en el sitio exacto donde queda el ${ubicando.tipo === "barrio" ? "barrio" : "puesto"}.`}
           </div>
         )}
       </Vidrio>
@@ -76,6 +132,7 @@ export default function MapaCampana({ puestos: crudos, comunas }: { puestos: Pue
           {(
             [
               ["comunas", "Comunas"],
+              ["barrios", "Barrios"],
               ["puestos", "Puestos de votación"],
             ] as const
           ).map(([k, t]) => (
@@ -95,16 +152,54 @@ export default function MapaCampana({ puestos: crudos, comunas }: { puestos: Pue
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           {puestoSel ? (
-            <FichaPuesto
-              key={puestoSel.clave}
-              p={puestoSel}
-              ubicando={ubicando?.clave === puestoSel.clave ? ubicando : null}
-              alUbicar={(punto) => setUbicando({ clave: puestoSel.clave, punto })}
+            <FichaLugar
+              key={`p-${puestoSel.clave}`}
+              tipo="puesto"
+              titulo={puestoSel.nombre}
+              sub={ubicado(puestoSel) ? `${puestoSel.comuna ?? RURAL}${puestoSel.direccion ? ` · ${puestoSel.direccion}` : ""}` : "Aún no está en el mapa"}
+              personas={puestoSel.personas}
+              ubicadoYa={ubicado(puestoSel)}
+              confirmada={puestoSel.confirmada}
+              etiquetaFuente="Ubicación de OpenStreetMap, sin confirmar"
+              variantes={puestoSel.nombres.length}
+              cargar={() => personasDePuesto(puestoSel.nombres)}
+              ubicando={ubicando?.tipo === "puesto" && ubicando.clave === puestoSel.clave ? ubicando : null}
+              alUbicar={(punto) => setUbicando({ tipo: "puesto", clave: puestoSel.clave, punto })}
               alCancelar={() => setUbicando(null)}
               alCerrar={() => elegir(null)}
+              guardar={(lat, lon) => guardarUbicacionPuesto(puestoSel.nombres, lat, lon)}
+              confirmar={() => confirmarUbicacionPuesto(puestoSel.nombres)}
+            />
+          ) : barrioSel ? (
+            <FichaLugar
+              key={`b-${barrioSel.nombre}`}
+              tipo="barrio"
+              titulo={barrioSel.nombre}
+              sub={lugarDeBarrio(barrioSel)}
+              personas={barrioSel.personas}
+              ubicadoYa={barrioUbicado(barrioSel)}
+              confirmada={barrioSel.confirmada}
+              etiquetaFuente="Punto propuesto, sin confirmar"
+              nota={barrioSel.nota}
+              variantes={barrioSel.nombres.length}
+              cargar={() => personasDeBarrio(barrioSel.nombres)}
+              ubicando={ubicando?.tipo === "barrio" && ubicando.clave === barrioSel.nombre ? ubicando : null}
+              alUbicar={(punto) => setUbicando({ tipo: "barrio", clave: barrioSel.nombre, punto })}
+              alCancelar={() => setUbicando(null)}
+              alCerrar={() => elegir(null)}
+              guardar={(lat, lon) => guardarUbicacionBarrio(barrioSel.nombre, lat, lon)}
+              confirmar={() => confirmarUbicacionBarrio(barrioSel.nombre)}
+              conAsistente={ASISTENTE_EN_MAPA && !barrioSel.confirmada ? () => ubicarBarrioConAsistente(barrioSel.nombre) : undefined}
             />
           ) : comunaSel ? (
-            <FichaComuna c={comunaSel} puestos={puestos.filter((p) => ubicado(p) && p.comuna === comunaSel.nombre)} alElegir={elegir} alCerrar={() => elegir(null)} />
+            <FichaComuna
+              c={comunaSel}
+              criterio={criterio}
+              barrios={barrios.filter((b) => b.comuna === comunaSel.nombre)}
+              puestos={puestos.filter((p) => ubicado(p) && p.comuna === comunaSel.nombre)}
+              alElegir={elegir}
+              alCerrar={() => elegir(null)}
+            />
           ) : (
             <>
               <Filtros
@@ -113,25 +208,66 @@ export default function MapaCampana({ puestos: crudos, comunas }: { puestos: Pue
                 alCambiar={setVista}
                 opciones={[
                   ["comunas", "Comunas"],
+                  ["barrios", "Barrios"],
                   ["puestos", "Puestos"],
-                  ["pendientes", `Por ubicar (${pendientes.length})`],
+                  ["pendientes", `Por ubicar (${barriosPendientes.length + puestosPendientes.length})`],
                 ]}
                 className="mb-3"
               />
+              {(vista === "barrios" || vista === "pendientes") && (
+                <label className="mb-3 flex h-[42px] items-center gap-2 rounded-ctl bg-neu px-3 text-muted shadow-neu-in transition focus-within:ring-2 focus-within:ring-brand-2/55">
+                  <IconoBuscar />
+                  <input
+                    type="search"
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    placeholder="Buscar barrio"
+                    aria-label="Buscar barrio"
+                    className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
+                  />
+                </label>
+              )}
+              {(vista === "barrios" || vista === "pendientes") && texto && !barrios.some(coincide) && (
+                <p className="mb-3 text-[13px] text-muted">Ningún barrio con personas se llama así.</p>
+              )}
               {vista === "comunas" && (
+                <>
+                  <Filtros
+                    etiqueta="Contar a las personas por"
+                    valor={criterio}
+                    alCambiar={setCriterio}
+                    opciones={[
+                      ["viven", "Dónde viven"],
+                      ["votan", "Dónde votan"],
+                    ]}
+                    className="mb-3"
+                  />
+                  <Ranking
+                    titulo={criterio === "viven" ? "Personas por comuna (según su barrio)" : "Personas por comuna (según su puesto)"}
+                    filas={porComuna.map((c) => ({
+                      clave: c.nombre,
+                      texto: c.nombre,
+                      n: c.personas,
+                      alElegir: c.nombre === RURAL ? undefined : () => elegir({ tipo: "comuna", nombre: c.nombre }),
+                    }))}
+                    pie={
+                      sinUbicar > 0
+                        ? `${fmt(sinUbicar)} personas ${criterio === "viven" ? "viven en barrios" : "votan en puestos"} que aún no están en el mapa (pestaña «Por ubicar»).`
+                        : undefined
+                    }
+                  />
+                </>
+              )}
+              {vista === "barrios" && (
                 <Ranking
-                  titulo="Dónde hay más personas (por puesto de votación)"
-                  filas={porComuna.map((c) => ({
-                    clave: c.nombre,
-                    texto: c.nombre,
-                    n: c.personas,
-                    alElegir: c.nombre === RURAL ? undefined : () => elegir({ tipo: "comuna", nombre: c.nombre }),
+                  titulo="Barrios con más personas"
+                  filas={barrios.filter(coincide).map((b) => ({
+                    clave: b.nombre,
+                    texto: b.nombre,
+                    detalle: lugarDeBarrio(b),
+                    n: b.personas,
+                    alElegir: () => elegir({ tipo: "barrio", nombre: b.nombre }),
                   }))}
-                  pie={
-                    sinUbicar > 0
-                      ? `${fmt(sinUbicar)} personas votan en puestos que aún no están en el mapa (pestaña «Por ubicar»).`
-                      : undefined
-                  }
                 />
               )}
               {vista === "puestos" && (
@@ -146,46 +282,160 @@ export default function MapaCampana({ puestos: crudos, comunas }: { puestos: Pue
                   }))}
                 />
               )}
-              {vista === "pendientes" &&
-                (pendientes.length === 0 ? (
-                  <Vacio>Todos los puestos están en el mapa.</Vacio>
-                ) : (
-                  <Ranking
-                    titulo="Puestos que faltan en el mapa"
-                    nota="OpenStreetMap no los tiene. Tóquelo y luego haga clic en el mapa donde queda."
-                    filas={pendientes.map((p) => ({
-                      clave: p.clave,
-                      texto: p.nombre,
-                      n: p.personas,
-                      alElegir: () => {
-                        setSeleccion({ tipo: "puesto", clave: p.clave });
-                        setUbicando({ clave: p.clave, punto: null });
-                      },
-                    }))}
-                  />
-                ))}
+              {vista === "pendientes" && (
+                <div className="flex flex-col gap-5">
+                  {ASISTENTE_EN_MAPA && <UbicarConAsistente pendientes={barriosPendientes} />}
+                  {barriosSinConfirmar.some(coincide) && (
+                    <Ranking
+                      titulo={`Barrios por confirmar (${barriosSinConfirmar.length})`}
+                      nota="Puntos propuestos (sin confirmar). Revise que el punto esté bien y confírmelo, o muévalo."
+                      filas={barriosSinConfirmar.filter(coincide).map((b) => ({
+                        clave: b.nombre,
+                        texto: b.nombre,
+                        detalle: b.comuna ?? RURAL,
+                        n: b.personas,
+                        alElegir: () => elegir({ tipo: "barrio", nombre: b.nombre }),
+                      }))}
+                    />
+                  )}
+                  {barriosPendientes.some(coincide) && (
+                    <Ranking
+                      titulo={`Barrios sin ubicar (${barriosPendientes.length})`}
+                      nota={ASISTENTE_EN_MAPA ? "Tóquelo para ubicarlo usted con un clic, o pídale al asistente." : "Tóquelo y luego haga clic en el mapa donde queda."}
+                      filas={barriosPendientes.filter(coincide).map((b) => ({
+                        clave: b.nombre,
+                        texto: b.nombre,
+                        detalle: b.nota?.startsWith("No encontrado") ? "El asistente no lo encontró" : undefined,
+                        n: b.personas,
+                        alElegir: () => elegir({ tipo: "barrio", nombre: b.nombre }),
+                      }))}
+                    />
+                  )}
+                  {puestosPendientes.length > 0 && (
+                    <Ranking
+                      titulo={`Puestos sin ubicar (${puestosPendientes.length})`}
+                      nota="OpenStreetMap no los tiene. Tóquelo y luego haga clic en el mapa donde queda."
+                      filas={puestosPendientes.map((p) => ({
+                        clave: p.clave,
+                        texto: p.nombre,
+                        n: p.personas,
+                        alElegir: () => {
+                          setSeleccion({ tipo: "puesto", clave: p.clave });
+                          setUbicando({ tipo: "puesto", clave: p.clave, punto: null });
+                        },
+                      }))}
+                    />
+                  )}
+                  {barriosPendientes.length + puestosPendientes.length + barriosSinConfirmar.length === 0 && (
+                    <Vacio>Todo está en el mapa y confirmado.</Vacio>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
         <p className="text-[12px] text-faint">
-          {fmt(total)} personas con puesto de votación · {puestos.length - pendientes.length} de {puestos.length} puestos en el mapa
+          {barrios.length - barriosPendientes.length} de {barrios.length} barrios y {puestos.length - puestosPendientes.length} de {puestos.length} puestos en el
+          mapa
         </p>
       </Vidrio>
     </div>
   );
 }
 
-function Leyenda() {
+/** "Comuna 4", "Comuna 4 · sin punto en el mapa", "Zona rural" o "Por ubicar" (+ "sin confirmar"). */
+function lugarDeBarrio(b: BarrioBD) {
+  const sinConfirmar = !b.confirmada && (b.comuna || barrioUbicado(b)) ? " · sin confirmar" : "";
+  if (b.comuna) return `${b.comuna}${barrioUbicado(b) ? "" : " · sin punto en el mapa"}${sinConfirmar}`;
+  if (barrioUbicado(b)) return `${RURAL}${sinConfirmar}`;
+  return "Por ubicar";
+}
+
+function Leyenda({ criterio }: { criterio: Criterio }) {
   return (
     <div className="absolute bottom-3 left-3 z-[500] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
-      <b className="font-semibold">Personas por comuna</b>
+      <b className="font-semibold">Personas por comuna ({criterio === "viven" ? "dónde viven" : "dónde votan"})</b>
       <div className="my-1 flex">
         {ESCALA.map((c) => (
           <i key={c} className="h-2.5 w-7" style={{ background: c }} />
         ))}
       </div>
-      <span className="text-muted">menos → más<span className="max-[859px]:hidden"> · ● puesto (tamaño = personas) · borde punteado = sin confirmar</span></span>
+      <span className="text-muted">
+        menos → más
+        <span className="max-[859px]:hidden">
+          {" "}
+          · <b style={{ color: "#48a733" }}>●</b> barrio · <b style={{ color: "#214820" }}>●</b> puesto · punteado = sin confirmar
+        </span>
+      </span>
     </div>
+  );
+}
+
+/** Botones del asistente en el mapa: ocultos para no gastar créditos (pedido del desarrollador, 2026-12-07). */
+const ASISTENTE_EN_MAPA = false;
+
+/** Pide al asistente que ubique, uno por uno, los barrios que faltan. Se puede detener. */
+function UbicarConAsistente({ pendientes }: { pendientes: BarrioBD[] }) {
+  const avisar = useToast();
+  // Los que el asistente ya intentó y no encontró no se vuelven a pedir en bloque.
+  // Primero los que no tienen ni comuna; después los que tienen comuna pero no punto.
+  const cola = pendientes
+    .filter((b) => !b.nota?.startsWith("No encontrado"))
+    .sort((a, b) => Number(a.comuna !== null) - Number(b.comuna !== null) || b.personas - a.personas);
+  const [corriendo, setCorriendo] = useState(false);
+  const [progreso, setProgreso] = useState<{ hechos: number; total: number; ubicados: number; usd: number; actual: string } | null>(null);
+  const parar = useRef(false);
+
+  if (cola.length === 0 && !progreso) return null;
+
+  async function correr() {
+    parar.current = false;
+    setCorriendo(true);
+    const lista = cola.map((b) => b.nombre);
+    let ubicados = 0;
+    let usd = 0;
+    for (let i = 0; i < lista.length; i++) {
+      if (parar.current) break;
+      setProgreso({ hechos: i, total: lista.length, ubicados, usd, actual: lista[i]! });
+      const r = await ubicarBarrioConAsistente(lista[i]!);
+      if (r.ok) ubicados++;
+      usd += r.gasto?.usd ?? 0;
+      setProgreso({ hechos: i + 1, total: lista.length, ubicados, usd, actual: "" });
+    }
+    setCorriendo(false);
+    avisar(`El asistente ubicó ${ubicados} barrios. Revíselos en «Barrios por confirmar».`);
+  }
+
+  return (
+    <section className="rounded-card bg-note px-4 py-3 text-note-ink">
+      <h2 className="text-[14px] font-bold">Ubicar barrios con el asistente</h2>
+      <p className="mt-1 text-[13px]">
+        Busca cada barrio en internet y en OpenStreetMap y propone dónde queda, con sus fuentes. Usted confirma o mueve cada punto. Solo
+        se envían nombres de lugares, nunca datos de personas.
+      </p>
+      {progreso && (
+        <div className="mt-2 text-[13px]">
+          <BarraAvance pct={(progreso.hechos / Math.max(1, progreso.total)) * 100} fina />
+          <p className="mt-1">
+            {progreso.hechos} de {progreso.total} · ubicados {progreso.ubicados} · costo aprox. US${progreso.usd.toFixed(2)}
+            {progreso.actual ? ` · buscando «${progreso.actual}»…` : ""}
+          </p>
+        </div>
+      )}
+      <div className="mt-2">
+        {corriendo ? (
+          <button type="button" className={claseBoton("sec", "sm")} onClick={() => (parar.current = true)}>
+            Detener
+          </button>
+        ) : (
+          cola.length > 0 && (
+            <button type="button" className={claseBoton("pri", "sm")} onClick={correr}>
+              Ubicar {cola.length} barrios
+            </button>
+          )
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -245,53 +495,92 @@ function Cabecera({ titulo, sub, alCerrar }: { titulo: string; sub: string; alCe
 
 function FichaComuna({
   c,
+  criterio,
+  barrios,
   puestos,
   alElegir,
   alCerrar,
 }: {
   c: ComunaBD & { personas: number };
+  criterio: Criterio;
+  barrios: BarrioBD[];
   puestos: PuestoMapa[];
   alElegir: (s: Seleccion) => void;
   alCerrar: () => void;
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <Cabecera titulo={c.nombre} sub={`${fmt(c.personas)} personas votan en sus puestos`} alCerrar={alCerrar} />
+    <div className="flex flex-col gap-4">
+      <Cabecera
+        titulo={c.nombre}
+        sub={`${fmt(c.personas)} personas ${criterio === "viven" ? "viven en sus barrios" : "votan en sus puestos"}`}
+        alCerrar={alCerrar}
+      />
       {c.fuente === "calculada" && (
         <p className="rounded-ctl bg-note px-3 py-2 text-[13px] text-note-ink">
           Este límite no está en OpenStreetMap: se calculó como la zona urbana que no cubren las otras comunas. Por confirmar.
         </p>
       )}
       <Ranking
+        titulo={`Barrios (${barrios.length})`}
+        filas={barrios.map((b) => ({ clave: b.nombre, texto: b.nombre, detalle: barrioUbicado(b) ? undefined : "sin punto en el mapa", n: b.personas, alElegir: () => alElegir({ tipo: "barrio", nombre: b.nombre }) }))}
+      />
+      <Ranking
         titulo={`Puestos de votación (${puestos.length})`}
         filas={puestos.map((p) => ({ clave: p.clave, texto: p.nombre, n: p.personas, alElegir: () => alElegir({ tipo: "puesto", clave: p.clave }) }))}
       />
-      {puestos.length === 0 && <Vacio>Aún no hay puestos ubicados en esta comuna.</Vacio>}
+      {barrios.length + puestos.length === 0 && <Vacio>Aún no hay barrios ni puestos ubicados en esta comuna.</Vacio>}
     </div>
   );
 }
 
-function FichaPuesto({
-  p,
+type Res = { ok: boolean; mensaje?: string; comuna?: string | null };
+
+function FichaLugar({
+  tipo,
+  titulo,
+  sub,
+  personas: n,
+  ubicadoYa,
+  confirmada,
+  etiquetaFuente,
+  nota,
+  variantes,
+  cargar,
   ubicando,
   alUbicar,
   alCancelar,
   alCerrar,
+  guardar,
+  confirmar,
+  conAsistente,
 }: {
-  p: PuestoMapa;
+  tipo: "puesto" | "barrio";
+  titulo: string;
+  sub: string;
+  personas: number;
+  ubicadoYa: boolean;
+  confirmada: boolean;
+  etiquetaFuente: string;
+  nota?: string | null;
+  variantes: number;
+  cargar: () => Promise<PersonaDePuesto[] | null>;
   ubicando: { punto: [number, number] | null } | null;
   alUbicar: (punto: [number, number] | null) => void;
   alCancelar: () => void;
   alCerrar: () => void;
+  guardar: (lat: number, lon: number) => Promise<Res>;
+  confirmar: () => Promise<Res>;
+  conAsistente?: () => Promise<Res>;
 }) {
   const avisar = useToast();
   const [personas, setPersonas] = useState<PersonaDePuesto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guardando, iniciar] = useTransition();
+  const cargarRef = useRef(cargar);
 
   useEffect(() => {
     let vigente = true;
-    personasDePuesto(p.nombres).then((r) => {
+    cargarRef.current().then((r) => {
       if (!vigente) return;
       if (r) setPersonas(r);
       else setError("No se pudo cargar la lista.");
@@ -299,37 +588,46 @@ function FichaPuesto({
     return () => {
       vigente = false;
     };
-  }, [p.nombres]);
+  }, []);
 
-  const guardar = () =>
+  const verbo = tipo === "barrio" ? (n === 1 ? "persona vive aquí" : "personas viven aquí") : n === 1 ? "persona vota aquí" : "personas votan aquí";
+  const correr = (accion: () => Promise<Res>, exito: (r: Res) => string) =>
     iniciar(async () => {
-      if (!ubicando?.punto) return;
-      const r = await guardarUbicacionPuesto(p.nombres, ubicando.punto[0], ubicando.punto[1]);
-      if (r.ok) {
-        alCancelar();
-        avisar(`Ubicación guardada${r.comuna ? ` · ${r.comuna}` : " · zona rural"}`);
-      } else setError(r.mensaje ?? "No se pudo guardar.");
-    });
-  const confirmar = () =>
-    iniciar(async () => {
-      const r = await confirmarUbicacionPuesto(p.nombres);
-      if (r.ok) avisar("Ubicación confirmada");
+      setError(null);
+      const r = await accion();
+      if (r.ok) avisar(exito(r));
       else setError(r.mensaje ?? "No se pudo guardar.");
     });
 
-  const sub = ubicado(p) ? `${p.comuna ?? RURAL}${p.direccion ? ` · ${p.direccion}` : ""}` : "Aún no está en el mapa";
   return (
     <div className="flex flex-col gap-3">
-      <Cabecera titulo={p.nombre} sub={sub} alCerrar={alCerrar} />
+      <Cabecera titulo={titulo} sub={sub} alCerrar={alCerrar} />
       <div className="flex flex-wrap items-center gap-2">
-        <Pildora>{p.personas === 1 ? "1 persona vota aquí" : `${fmt(p.personas)} personas votan aquí`}</Pildora>
-        {ubicado(p) && <Pildora tono={p.confirmada ? "gris" : "nota"}>{p.confirmada ? "Ubicación confirmada" : "Ubicación de OpenStreetMap, sin confirmar"}</Pildora>}
-        {p.nombres.length > 1 && <Pildora>Escrito de {p.nombres.length} formas</Pildora>}
+        <Pildora>
+          {fmt(n)} {verbo}
+        </Pildora>
+        {ubicadoYa && <Pildora tono={confirmada ? "gris" : "nota"}>{confirmada ? "Ubicación confirmada" : etiquetaFuente}</Pildora>}
+        {variantes > 1 && <Pildora>Escrito de {variantes} formas</Pildora>}
       </div>
+      {nota && !confirmada && <p className="rounded-ctl bg-white/70 px-3 py-2 text-[12.5px] break-words text-muted">{nota}</p>}
 
       {ubicando ? (
         <div className="flex gap-2">
-          <button type="button" className={claseBoton("pri", "sm")} disabled={!ubicando.punto || guardando} onClick={guardar}>
+          <button
+            type="button"
+            className={claseBoton("pri", "sm")}
+            disabled={!ubicando.punto || guardando}
+            onClick={() =>
+              correr(
+                async () => {
+                  const r = await guardar(ubicando.punto![0], ubicando.punto![1]);
+                  if (r.ok) alCancelar();
+                  return r;
+                },
+                (r) => `Ubicación guardada · ${r.comuna ?? "zona rural"}`,
+              )
+            }
+          >
             {guardando ? "Guardando…" : "Guardar ubicación"}
           </button>
           <button type="button" className={claseBoton("sec", "sm")} onClick={alCancelar}>
@@ -338,20 +636,30 @@ function FichaPuesto({
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {ubicado(p) && !p.confirmada && (
-            <button type="button" className={claseBoton("pri", "sm")} disabled={guardando} onClick={confirmar}>
+          {ubicadoYa && !confirmada && (
+            <button type="button" className={claseBoton("pri", "sm")} disabled={guardando} onClick={() => correr(confirmar, () => "Ubicación confirmada")}>
               Confirmar ubicación
             </button>
           )}
-          <button type="button" className={claseBoton("sec", "sm")} onClick={() => alUbicar(ubicado(p) ? [p.lat!, p.lon!] : null)}>
-            {ubicado(p) ? "Mover el punto" : "Ubicar en el mapa"}
+          <button type="button" className={claseBoton("sec", "sm")} disabled={guardando} onClick={() => alUbicar(null)}>
+            {ubicadoYa ? "Mover el punto" : "Ubicar en el mapa"}
           </button>
+          {conAsistente && (
+            <button
+              type="button"
+              className={claseBoton("sec", "sm")}
+              disabled={guardando}
+              onClick={() => correr(conAsistente, (r) => `El asistente lo ubicó · ${r.comuna ?? "zona rural"} · revíselo`)}
+            >
+              {guardando ? "Buscando…" : ubicadoYa ? "Pedir otra propuesta" : "Pedir al asistente"}
+            </button>
+          )}
         </div>
       )}
       {error && <p className="text-[13px] text-warn-ink">{error}</p>}
 
       <section>
-        <h3 className="text-[12px] font-bold tracking-[.06em] text-muted uppercase">Quiénes votan aquí</h3>
+        <h3 className="text-[12px] font-bold tracking-[.06em] text-muted uppercase">{tipo === "barrio" ? "Quiénes viven aquí" : "Quiénes votan aquí"}</h3>
         {!personas ? (
           <p className="py-4 text-[13px] text-muted">{error ? "" : "Cargando…"}</p>
         ) : (
@@ -361,7 +669,7 @@ function FichaPuesto({
                 <Link href={x.href} className="flex items-baseline justify-between gap-3 rounded-[10px] px-2 py-1.5 text-[13.5px] hover:bg-white hover:shadow-neu-out-sm">
                   <span className="min-w-0 truncate font-medium">{x.nombre}</span>
                   <span className="flex-none text-[12px] text-faint">
-                    {x.mesa ? `Mesa ${x.mesa} · ` : ""}
+                    {tipo === "puesto" && x.mesa ? `Mesa ${x.mesa} · ` : ""}
                     {x.lider ?? "Sin líder"}
                   </span>
                 </Link>
