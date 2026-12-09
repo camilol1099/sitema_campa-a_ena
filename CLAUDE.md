@@ -82,7 +82,9 @@ Todas las tablas con `id uuid`, `created_at`, `updated_at` (trigger), `created_b
 Una columna `nombre` (llave primaria, sin espacios sobrantes). `referentes.barrio`, `referentes.municipio`,
 `personas.barrio` y `personas.puesto_votacion` guardan el nombre con llave foránea `on update cascade`.
 En los formularios se elige de una lista con búsqueda; si no aparece, se agrega como nuevo
-(se compara sin tildes ni mayúsculas para no duplicar). Al importar el Excel, los nombres que falten
+(se compara sin tildes ni mayúsculas para no duplicar). Antes de agregar, la lista muestra los nombres
+«parecidos» (`nombresParecidos` en `lib/catalogos.ts`: sin «urb.», «barrio», artículos; romanos como cifras;
+una o dos letras de diferencia; los números deben coincidir) para no crear repetidos. Al importar el Excel, los nombres que falten
 se agregan a la lista tal como vienen; unificar variantes se consulta con el desarrollador.
 | `autorizacion_datos`, `fecha_autorizacion` | Ley 1581 |
 | `origen` | `excel_2025` \| `manual` |
@@ -152,7 +154,7 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   Cada 6 horas son ~124 al mes. No bajar de cada hora (~744) sin consultarlo; si se pasa, Vercel bloquea las
   ejecuciones hasta el siguiente periodo.
 - Sin sesión, las rutas `/api/*` responden 401 con un mensaje (no redirigen al login).
-- **Pruebas de aceptación** (`scripts/aceptacion.mjs`, `npm run test:aceptacion`): 43 pruebas en un navegador real
+- **Pruebas de aceptación** (`scripts/aceptacion.mjs`, `npm run test:aceptacion`): 44 pruebas en un navegador real
   contra la app en `localhost:3107` (o la URL que se le pase). Crean y borran registros "Prueba Aceptacion …"
   (cédulas 91003…) en la base real y dejan rastro en el historial. Correrlas antes de cada despliegue.
 
@@ -173,6 +175,9 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   Selector «Líder» en el panel: `mapa_por_referente()` (vínculos activos, solo cifras por barrio y puesto, más de 1.000 filas:
   se pide por páginas) y `filtrarPorReferente` en `lib/mapa.ts`; pines, calor, comunas y listas «Quiénes viven/votan aquí»
   muestran solo la gente de ese líder, y se avisa cuántas no tienen barrio o puesto.
+  Al elegir un líder el mapa se acerca a sus barrios y puestos; «Ver todos» vuelve a la ciudad.
+- «Barrios por confirmar» (pestaña «Por ubicar»): casillas para marcar varios y confirmarlos juntos
+  (`confirmarUbicacionBarrios`).
 
 ## Mapa (parte 2: barrios, desde el 2026-12-07)
 

@@ -9,6 +9,7 @@ import {
   filtrarLista,
   formatearNombre,
   limpiarNombre,
+  nombresParecidos,
   validarNombreNuevo,
   type Catalogo,
   type Catalogos,
@@ -54,7 +55,12 @@ export function ListaCatalogo({
 
   const limpio = limpiarNombre(texto);
   const exacto = buscarEnLista(lista, texto);
-  const opciones = filtrarLista(lista, texto).slice(0, MAX_VISIBLES);
+  const coinciden = filtrarLista(lista, texto).slice(0, MAX_VISIBLES);
+  // Parecidos que no salen por coincidencia de texto («Urb. Los Mayales» ≈ «Los Mayales»):
+  // se muestran antes de «Agregar» para no crear repetidos.
+  const parecidos = !exacto && limpio ? nombresParecidos(lista, texto) : [];
+  const extra = parecidos.filter((n) => !coinciden.includes(n));
+  const opciones = [...coinciden, ...extra];
   const puedeAgregar = !!limpio && !exacto && !nuevo;
   const errorNuevo = nuevo ? validarNombreNuevo(limpio, cat) : null;
   // Opciones del desplegable: las de la lista + "agregar" al final.
@@ -145,6 +151,20 @@ export function ListaCatalogo({
           {errorNuevo ?? `Se agregará «${limpio}» como ${uno} nuevo.`}
         </span>
       )}
+      {nuevo && !errorNuevo && parecidos.length > 0 && (
+        <span className="mt-1 block rounded-[10px] bg-note px-2.5 py-1.5 text-[12px] text-note-ink" role="status">
+          Ojo: ya existe{parecidos.length > 1 ? "n" : ""}{" "}
+          {parecidos.map((n, i) => (
+            <span key={n}>
+              {i > 0 && (i === parecidos.length - 1 ? " y " : ", ")}
+              <button type="button" className="cursor-pointer font-semibold underline" onClick={() => elegir(n)}>
+                {n}
+              </button>
+            </span>
+          ))}
+          . Si es el mismo {uno}, tóquelo para usarlo.
+        </span>
+      )}
 
       {abierto && total > 0 && (
         <ul
@@ -168,6 +188,7 @@ export function ListaCatalogo({
               } ${op === exacto ? "font-semibold" : ""}`}
             >
               {op}
+              {extra.includes(op) && <span className="ml-2 text-[12px] font-normal text-muted">parecido</span>}
             </li>
           ))}
           {puedeAgregar && (

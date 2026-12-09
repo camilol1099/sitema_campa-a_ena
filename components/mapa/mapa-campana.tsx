@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   confirmarUbicacionBarrio,
+  confirmarUbicacionBarrios,
   confirmarUbicacionPuesto,
   guardarUbicacionBarrio,
   guardarUbicacionPuesto,
@@ -65,6 +66,19 @@ export default function MapaCampana({
     [lider, todosLosBarrios, todosLosPuestos, porReferente],
   );
   const puestos = useMemo(() => agruparPuestos(crudos), [crudos]);
+  // Encuadre al elegir un líder: sus barrios y puestos que están en el mapa.
+  const enfoque = useMemo(
+    () => ({
+      clave: lider,
+      puntos: lider
+        ? [
+            ...barrios.filter(barrioUbicado).map((b): [number, number] => [b.lat!, b.lon!]),
+            ...puestos.filter(ubicado).map((p): [number, number] => [p.lat!, p.lon!]),
+          ]
+        : [],
+    }),
+    [lider, barrios, puestos],
+  );
   const [criterio, setCriterio] = useState<Criterio>("viven");
   const [modo, setModo] = useState<Modo>("pines");
   // Capa de calor: por barrio (dónde viven) o por puesto (dónde votan), solo los que están en el mapa.
@@ -123,6 +137,7 @@ export default function MapaCampana({
           capas={capas}
           modo={modo}
           calor={calor}
+          enfoque={enfoque}
           seleccion={seleccion}
           ubicando={ubicando}
           alSeleccionar={elegir}
@@ -362,16 +377,10 @@ export default function MapaCampana({
                 <div className="flex flex-col gap-5">
                   {ASISTENTE_EN_MAPA && <UbicarConAsistente pendientes={barriosPendientes} />}
                   {barriosSinConfirmar.some(coincide) && (
-                    <Ranking
-                      titulo={`Barrios por confirmar (${barriosSinConfirmar.length})`}
-                      nota="Puntos propuestos (sin confirmar). Revise que el punto esté bien y confírmelo, o muévalo."
-                      filas={barriosSinConfirmar.filter(coincide).map((b) => ({
-                        clave: b.nombre,
-                        texto: b.nombre,
-                        detalle: b.comuna ?? RURAL,
-                        n: b.personas,
-                        alElegir: () => elegir({ tipo: "barrio", nombre: b.nombre }),
-                      }))}
+                    <PorConfirmar
+                      total={barriosSinConfirmar.length}
+                      barrios={barriosSinConfirmar.filter(coincide)}
+                      alElegir={(nombre) => elegir({ tipo: "barrio", nombre })}
                     />
                   )}
                   {barriosPendientes.some(coincide) && (
@@ -548,6 +557,83 @@ function UbicarConAsistente({ pendientes }: { pendientes: BarrioBD[] }) {
           )
         )}
       </div>
+    </section>
+  );
+}
+
+/** Barrios con punto propuesto: se pueden abrir uno por uno o marcar varios y confirmarlos juntos. */
+function PorConfirmar({ total, barrios, alElegir }: { total: number; barrios: BarrioBD[]; alElegir: (nombre: string) => void }) {
+  const avisar = useToast();
+  const [marcados, setMarcados] = useState<Set<string>>(new Set());
+  const [guardando, iniciar] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  // Solo cuentan los marcados que siguen en la lista (el buscador puede ocultar algunos).
+  const elegidos = barrios.filter((b) => marcados.has(b.nombre)).map((b) => b.nombre);
+  const todos = barrios.length > 0 && elegidos.length === barrios.length;
+  const cambiar = (nombre: string) =>
+    setMarcados((m) => {
+      const n = new Set(m);
+      if (n.has(nombre)) n.delete(nombre);
+      else n.add(nombre);
+      return n;
+    });
+
+  return (
+    <section>
+      <h2 className="text-[12px] font-bold tracking-[.06em] text-muted uppercase">Barrios por confirmar ({total})</h2>
+      <p className="mt-1 text-[13px] text-muted">
+        Puntos propuestos (sin confirmar). Toque un barrio para verlo en el mapa y moverlo si hace falta, o marque los que ya revisó y
+        confírmelos juntos.
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <label className="flex cursor-pointer items-center gap-2 px-2 text-[13px]">
+          <input
+            type="checkbox"
+            checked={todos}
+            onChange={() => setMarcados(todos ? new Set() : new Set(barrios.map((b) => b.nombre)))}
+            className="size-4 accent-[#214820]"
+          />
+          Marcar todos
+        </label>
+        <button
+          type="button"
+          className={claseBoton("pri", "sm")}
+          disabled={elegidos.length === 0 || guardando}
+          onClick={() =>
+            iniciar(async () => {
+              setError(null);
+              const r = await confirmarUbicacionBarrios(elegidos);
+              if (!r.ok) {
+                setError(r.mensaje ?? "No se pudo guardar.");
+                return;
+              }
+              setMarcados(new Set());
+              avisar(`${r.confirmados} ${r.confirmados === 1 ? "barrio confirmado" : "barrios confirmados"}`);
+            })
+          }
+        >
+          {guardando ? "Confirmando…" : elegidos.length ? `Confirmar ${elegidos.length} ${elegidos.length === 1 ? "barrio" : "barrios"}` : "Confirmar marcados"}
+        </button>
+      </div>
+      {error && <p className="mt-1 text-[13px] text-warn-ink">{error}</p>}
+      <ul className="mt-2 flex flex-col">
+        {barrios.map((b) => (
+          <li key={b.nombre} className="grid grid-cols-[28px_minmax(0,1fr)_44px] items-center gap-1 rounded-[10px] px-1 hover:bg-white hover:shadow-neu-out-sm">
+            <input
+              type="checkbox"
+              checked={marcados.has(b.nombre)}
+              onChange={() => cambiar(b.nombre)}
+              aria-label={`Marcar ${b.nombre}`}
+              className="mx-auto size-4 cursor-pointer accent-[#214820]"
+            />
+            <button type="button" onClick={() => alElegir(b.nombre)} className="min-w-0 cursor-pointer py-2 text-left text-[14px]">
+              <span className="block truncate font-medium">{b.nombre}</span>
+              <span className="block truncate text-[12px] text-faint">{b.comuna ?? RURAL}</span>
+            </button>
+            <b className="num pr-2 text-right font-semibold">{fmt(b.personas)}</b>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

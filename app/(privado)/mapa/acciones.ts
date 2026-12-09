@@ -156,6 +156,23 @@ export async function confirmarUbicacionBarrio(nombre: string): Promise<{ ok: bo
   return { ok: true };
 }
 
+/** Confirma de una vez varios barrios que ya tienen punto (los revisó sobre el satélite). */
+export async function confirmarUbicacionBarrios(nombres: string[]): Promise<{ ok: boolean; mensaje?: string; confirmados?: number }> {
+  if (!Array.isArray(nombres) || nombres.length === 0 || nombres.length > 300 || !nombres.every(nombreValido))
+    return { ok: false, mensaje: "Datos no válidos." };
+  const supabase = await crearClienteServidor();
+  const { data, error } = await supabase
+    .from("barrios")
+    .update({ ubicacion_confirmada: true })
+    .in("nombre", nombres)
+    .not("lat", "is", null)
+    .eq("ubicacion_confirmada", false)
+    .select("nombre");
+  if (error) return { ok: false, mensaje: "No se pudo guardar. Intente de nuevo." };
+  refresh();
+  return { ok: true, confirmados: data.length };
+}
+
 export type ResultadoUbicar = { ok: boolean; mensaje: string; comuna?: string | null; gasto?: Gasto };
 
 /** El asistente propone dónde queda el barrio. Queda SIN confirmar hasta que la administradora lo revise. */

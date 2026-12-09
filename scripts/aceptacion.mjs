@@ -308,6 +308,15 @@ console.log("\nA. Acceso y seguridad");
     await dialogo.locator('input[name="autorizacion_datos"]').check();
     await dialogo.locator('input[name="coordinador"]').fill("Coord Vinculo");
     afirmar((await dialogo.locator('select[name="referente_id"]').inputValue()) === liderId, "no propone el líder abierto");
+    // Barrio escrito con «Urb.» delante: lo sugiere como parecido para no crear un repetido (y se deja vacío).
+    const { data: bs } = await sb.from("barrios").select("nombre").is("igual_a", null).ilike("nombre", "% %").not("nombre", "ilike", "%urb%").limit(1);
+    const barrioCampo = dialogo.locator('input[name="barrio"]');
+    await barrioCampo.fill(`Urb. ${bs[0].nombre}`);
+    const parecido = dialogo.getByRole("option").filter({ hasText: "parecido" }).first();
+    await parecido.waitFor();
+    afirmar((await parecido.innerText()).startsWith(bs[0].nombre), `parecido: ${await parecido.innerText()}`);
+    await barrioCampo.fill("");
+    await dialogo.locator('input[name="nombre"]').click();
     await dialogo.getByRole("button", { name: "Crear persona" }).click();
     await page.waitForURL(/persona=/);
     await quieta(page);
@@ -801,9 +810,36 @@ console.log("\nA. Acceso y seguridad");
     await page.getByText(`Solo las ${n.toLocaleString("es-CO")} personas`).waitFor();
     const pinesLider = await page.locator(".pin-barrio").count();
     afirmar(pinesLider > 0 && pinesLider < pinesTodos, `pines: ${pinesLider} con el líder, ${pinesTodos} con todos`);
+    // El mapa se acerca a la zona del líder (nivel de zoom de las imágenes de calles cargadas).
+    const zoomCalles = () =>
+      page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('img.leaflet-tile-loaded[src*="openstreetmap.org"]')].map((i) => Number(i.src.split("/").at(-3)))));
+    await page.waitForTimeout(2000);
+    const zoomLider = await zoomCalles();
     await page.getByRole("button", { name: "Ver todos" }).click();
+    await page.waitForTimeout(2000);
+    const zoomTodos = await zoomCalles();
+    afirmar(zoomLider > zoomTodos, `zoom con líder ${zoomLider}, con todos ${zoomTodos}`);
     await page.waitForFunction((t) => document.querySelectorAll(".pin-barrio").length === t, pinesTodos);
     return `${pinesLider} de ${pinesTodos} pines con el líder (${n} personas)`;
+  }, page);
+
+  await prueba("K6", "Mapa: confirmar varios barrios a la vez (y se restauran)", async () => {
+    const { data: barrios } = await sb.rpc("mapa_barrios");
+    const dos = barrios.filter((b) => b.lat !== null && !b.confirmada && Number(b.personas) > 0).slice(0, 2).map((b) => b.nombre);
+    if (dos.length < 2) return "omitida: no hay barrios por confirmar";
+    try {
+      await page.goto(`${BASE}/mapa`);
+      await page.waitForSelector(".pin-barrio", { timeout: 30000 });
+      await page.getByRole("button", { name: /^Por ubicar/ }).click();
+      for (const n of dos) await page.getByRole("checkbox", { name: `Marcar ${n}`, exact: true }).check();
+      await page.getByRole("button", { name: "Confirmar 2 barrios" }).click();
+      await page.getByText("2 barrios confirmados").waitFor();
+      const { data } = await sb.from("barrios").select("nombre,ubicacion_confirmada").in("nombre", dos);
+      afirmar(data.length === 2 && data.every((b) => b.ubicacion_confirmada), `en la base: ${JSON.stringify(data)}`);
+      return dos.join(" · ");
+    } finally {
+      await sb.from("barrios").update({ ubicacion_confirmada: false }).in("nombre", dos);
+    }
   }, page);
 
   // =====================================================================

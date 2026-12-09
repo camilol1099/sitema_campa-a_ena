@@ -32,6 +32,8 @@ type Props = {
   modo: Modo;
   /** Puntos de la capa de calor (barrios o puestos, según «dónde viven / dónde votan»). */
   calor: PuntoCalor[];
+  /** Al cambiar `clave` (el líder elegido), el mapa encuadra estos puntos; sin puntos, vuelve a toda la ciudad. */
+  enfoque: { clave: string; puntos: [number, number][] };
   seleccion: Seleccion;
   /** Modo de ubicar o mover: muestra un punto que se puede arrastrar. */
   ubicando: Ubicando | null;
@@ -44,7 +46,7 @@ const VERDE = "#214820";
 
 const escapar = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, calor, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
+export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, calor, enfoque, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const capaComunas = useRef<L.LayerGroup | null>(null);
@@ -240,6 +242,21 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
     });
     g.addLayer(marca);
   }, [ubicando]);
+
+  // Al elegir un líder, el mapa se acerca a donde está su gente; con «todos», vuelve a la ciudad.
+  const primerEnfoque = useRef(true);
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m) return;
+    if (primerEnfoque.current) {
+      primerEnfoque.current = false;
+      if (!enfoque.clave) return;
+    }
+    if (enfoque.puntos.length) m.flyToBounds(L.latLngBounds(enfoque.puntos), { padding: [50, 50], maxZoom: 16, duration: 0.7 });
+    else m.flyTo(CENTRO, 13, { duration: 0.7 });
+    // Solo cuando cambia el líder.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enfoque.clave]);
 
   // Al seleccionar desde la lista, el mapa se mueve hasta ahí.
   useEffect(() => {
