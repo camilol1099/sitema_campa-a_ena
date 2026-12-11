@@ -314,6 +314,8 @@ export async function vincularPersona(formData: FormData): Promise<Resultado> {
 // ---------------------------------------------------------------------------
 // Marca que dejó la importación del Excel ("Cédula X repetida en el Excel: ... Revisar.").
 const MARCA_REPETIDA = /Cédula \d+ repetida en el Excel:[^]*?Revisar\.\s*/g;
+// Marca de cédula no válida en el Excel: al guardar desde Revisión ya se revisó, así que se quita.
+const MARCA_NO_VALIDA = /Cédula no válida en el Excel: «[^»]*»\. Revisar\.\s*/g;
 
 export async function arreglarPersona(formData: FormData): Promise<Resultado> {
   const id = String(formData.get("id") ?? "");
@@ -330,6 +332,7 @@ export async function arreglarPersona(formData: FormData): Promise<Resultado> {
   let observaciones = textoOpcional(formData.get("observaciones"));
   // "No es la misma persona": se quita el aviso de cédula repetida.
   if (formData.get("quitar_aviso") === "1" && observaciones) observaciones = observaciones.replace(MARCA_REPETIDA, "").trim() || null;
+  if (observaciones) observaciones = observaciones.replace(MARCA_NO_VALIDA, "").trim() || null;
 
   const supabase = await crearClienteServidor();
   if (ced.cedula) {

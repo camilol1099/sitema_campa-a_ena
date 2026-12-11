@@ -25,7 +25,8 @@ const GRUPOS: Record<Grupo, { titulo: string; explicacion: string }> = {
   },
   cedulaInvalida: {
     titulo: "Cédula no válida",
-    explicacion: "La cédula no tiene entre 6 y 10 dígitos. Corríjala, o déjela vacía si no la conoce.",
+    explicacion:
+      "La cédula no tiene entre 6 y 10 dígitos (o llegó mal en un Excel: la original está en Observaciones). Corríjala, o déjela vacía si no la conoce, y guarde.",
   },
   repetidaExcel: {
     titulo: "Cédula repetida en el Excel",

@@ -36,6 +36,7 @@ export type Vista = {
   lideresNuevos: FilaPlan[];
   lideresCompletar: FilaPlan[];
   personasNuevas: FilaPlan[];
+  personasCompletar: FilaPlan[];
   existentes: FilaPlan[];
   avisos: FilaPlan[];
   problemas: FilaPlan[];
@@ -48,7 +49,7 @@ export type Vista = {
 
 const VACIA: Omit<Vista, "ok"> = {
   etiquetaReferentes: "Líderes",
-  lideresNuevos: [], lideresCompletar: [], personasNuevas: [],
+  lideresNuevos: [], lideresCompletar: [], personasNuevas: [], personasCompletar: [],
   existentes: [], avisos: [], problemas: [], dudas: [], sinLider: 0, total: 0,
 };
 
@@ -68,7 +69,11 @@ async function todas<T>(supabase: Supabase, tabla: string, columnas: string, sol
 
 async function cargarExistentes(supabase: Supabase): Promise<ExistentesCampana> {
   const [personas, referentes, vinculos] = await Promise.all([
-    todas<{ id: string; nombre: string; cedula: string | null }>(supabase, "personas", "id,nombre,cedula"),
+    todas<Omit<ExistentesCampana["personas"][number], "referentes">>(
+      supabase,
+      "personas",
+      "id,nombre,cedula,celular,direccion,barrio,puesto_votacion,mesa,municipio_verificacion",
+    ),
     todas<ReferenteExistente>(
       supabase,
       "referentes",
@@ -96,7 +101,7 @@ function filasValidas(filas: unknown): filas is FilaMapeada[] {
         f && typeof f === "object" &&
         Number.isInteger((f as FilaMapeada).fila) &&
         (f as FilaMapeada).datos && typeof (f as FilaMapeada).datos === "object" &&
-        Object.values((f as FilaMapeada).datos).every((v) => esTexto(v, 300)) &&
+        Object.values((f as FilaMapeada).datos).every((v) => esTexto(v, 1000)) &&
         ((f as FilaMapeada).referente == null || esTexto((f as FilaMapeada).referente, 200)),
     )
   );
@@ -131,6 +136,9 @@ async function planear(e: EntradaImportacion) {
   return { supabase, plan };
 }
 
+const totalPlan = (plan: Plan) =>
+  plan.lideresNuevos.length + plan.lideresCompletar.length + plan.personasNuevas.length + plan.personasCompletar.length;
+
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
 
 function vista(e: EntradaImportacion, plan: Plan): Vista {
@@ -149,12 +157,13 @@ function vista(e: EntradaImportacion, plan: Plan): Vista {
       nombre: String(p.registro.nombre ?? ""),
       detalle: p.liderNombre ? `Con ${p.liderNombre}` : "Sin líder",
     })),
+    personasCompletar: plan.personasCompletar.map((p) => ({ fila: p.fila, nombre: p.nombre, detalle: `Agrega: ${etiquetaCampos(p.campos)}` })),
     existentes: plan.existentes,
     avisos: plan.avisos,
     problemas: plan.problemas,
     dudas: plan.dudas,
     sinLider: plan.sinLider,
-    total: plan.lideresNuevos.length + plan.lideresCompletar.length + plan.personasNuevas.length,
+    total: totalPlan(plan),
     resumen: resumenPlan(plan),
   };
 }
@@ -186,8 +195,7 @@ export async function confirmarImportacion(archivo: string, entrada: EntradaImpo
   try {
     // Se analiza de nuevo: la base pudo cambiar desde la vista previa.
     const { supabase, plan } = await planear(entrada);
-    const total = plan.lideresNuevos.length + plan.lideresCompletar.length + plan.personasNuevas.length;
-    if (total === 0) return { ok: false, mensaje: "No hay nada nuevo para importar." };
+    if (totalPlan(plan) === 0) return { ok: false, mensaje: "No hay nada nuevo para importar." };
 
     const catalogo = { barrio: new Set<string>(), puesto_votacion: new Set<string>(), municipio: new Set<string>() };
     const agregarNuevos = (ns: { cat: keyof typeof catalogo; nombre: string }[]) => ns.forEach((n) => catalogo[n.cat].add(n.nombre));
@@ -202,6 +210,10 @@ export async function confirmarImportacion(archivo: string, entrada: EntradaImpo
     const completar = plan.lideresCompletar.map((l) => {
       agregarNuevos(l.nuevos);
       return { id: l.id, campos: l.campos };
+    });
+    const completarPersonas = plan.personasCompletar.map((p) => {
+      agregarNuevos(p.nuevos);
+      return { id: p.id, campos: p.campos };
     });
     const personas: Record<string, unknown>[] = [];
     const vinculos: Record<string, unknown>[] = [];
@@ -223,6 +235,7 @@ export async function confirmarImportacion(archivo: string, entrada: EntradaImpo
       p_personas: personas,
       p_vinculos: vinculos,
       p_completar: completar,
+      p_completar_personas: completarPersonas,
     });
     if (error) {
       if (error.code === "23505") {
@@ -239,13 +252,14 @@ export async function confirmarImportacion(archivo: string, entrada: EntradaImpo
       referentes.length && plural(referentes.length, "líder nuevo", "líderes nuevos"),
       completar.length && plural(completar.length, "líder completado", "líderes completados"),
       personas.length && plural(personas.length, "persona", "personas"),
+      completarPersonas.length && plural(completarPersonas.length, "persona completada", "personas completadas"),
     ].filter(Boolean);
     return {
       ok: true,
       mensaje: `Se importaron ${partes.join(", ")}.`,
       loteId: String(data),
       creados: referentes.length + personas.length,
-      completados: completar.length,
+      completados: completar.length + completarPersonas.length,
     };
   } catch {
     return { ok: false, mensaje: "No se pudo importar. No se guardó nada." };
@@ -269,6 +283,7 @@ export async function deshacerLote(loteId: string): Promise<ResultadoDeshacer> {
     personas_borradas?: number;
     referentes_borrados?: number;
     referentes_restaurados?: number;
+    personas_restauradas?: number;
     bloqueados?: ResultadoDeshacer["bloqueados"];
   };
   if (r.ya_deshecho) return { ok: true, mensaje: "Este lote ya se había deshecho." };
@@ -276,8 +291,13 @@ export async function deshacerLote(loteId: string): Promise<ResultadoDeshacer> {
   refresh();
   const borrados = (r.personas_borradas ?? 0) + (r.referentes_borrados ?? 0);
   const restaurados = r.referentes_restaurados ?? 0;
+  const restauradas = r.personas_restauradas ?? 0;
   const bloqueados = r.bloqueados ?? [];
-  const hecho = [`se borraron ${borrados} registros`, restaurados && `se devolvieron ${plural(restaurados, "líder", "líderes")} a como estaban`]
+  const hecho = [
+    `se borraron ${borrados} registros`,
+    restaurados && `se devolvieron ${plural(restaurados, "líder", "líderes")} a como estaban`,
+    restauradas && `se devolvieron ${plural(restauradas, "persona", "personas")} a como estaban`,
+  ]
     .filter(Boolean)
     .join(" y ");
   return {

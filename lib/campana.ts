@@ -2,6 +2,7 @@ import type { Catalogo, Catalogos } from "./catalogos";
 import type { TipoReferente } from "./ejes";
 import { esSinLider, NOMBRE_SIN_LIDER } from "./sin-lider";
 import { leerPersona, leerReferente, type FilaPersona, type FilaReferente } from "./formularios";
+import { limpiarCedula } from "./validacion";
 import {
   aFormData,
   clasificar,
@@ -15,6 +16,7 @@ import {
   type FilaArchivo,
   type FilaMapeada,
   type TipoImportacion,
+  VACIOS,
 } from "./importacion";
 
 // Formato de Excel de la campaña (ver docs/FORMATO_EXCEL.md). Todo en código,
@@ -24,35 +26,85 @@ import {
 // 1. Reconocer el formato
 // ---------------------------------------------------------------------------
 export type CampoCampana =
-  | "numero" | "nombre" | "cedula" | "celular" | "direccion" | "barrio"
-  | "puesto_votacion" | "mesa" | "municipio_verificacion" | "lider" | "coordinador";
+  | "numero" | "nombre" | "apellidos" | "cedula" | "celular" | "direccion" | "barrio"
+  | "puesto_votacion" | "mesa" | "municipio_verificacion" | "lider" | "coordinador" | "observaciones";
 
-const ENCABEZADOS: Record<string, CampoCampana> = {
-  "#": "numero",
-  nombre: "nombre",
-  cedula: "cedula",
-  celular: "celular",
-  direccion: "direccion",
-  barrio: "barrio",
-  "puesto de votacion": "puesto_votacion",
-  mesa: "mesa",
-  municipio: "municipio_verificacion",
-  lider: "lider",
-  coordinador: "coordinador",
+/**
+ * Encabezados que se reconocen para cada campo (comparados con claveEncabezado:
+ * sin tildes, mayúsculas ni signos). Primero se busca el nombre exacto; si no,
+ * una palabra clave dentro del encabezado (en el orden de PALABRAS_CLAVE).
+ */
+export const SINONIMOS: Record<CampoCampana, string[]> = {
+  numero: ["#", "no", "n", "nro", "num", "numero", "item", "consecutivo"],
+  nombre: [
+    "nombre", "nombres", "nombre completo", "nombres completos", "nombres y apellidos", "nombre y apellido",
+    "nombre y apellidos", "apellidos y nombres", "votante", "simpatizante", "nombre del votante", "nombre del simpatizante",
+  ],
+  apellidos: ["apellidos", "apellido", "primer apellido"],
+  cedula: [
+    "cedula", "cedula de ciudadania", "cc", "c c", "documento", "numero de documento", "no documento", "no de documento",
+    "documento de identidad", "identificacion", "numero de identificacion", "no cedula", "numero de cedula", "n cedula", "doc",
+  ],
+  celular: ["celular", "cel", "telefono", "tel", "movil", "whatsapp", "numero de celular", "telefono celular", "contacto", "no celular", "no telefono"],
+  direccion: ["direccion", "direccion de residencia", "domicilio", "residencia", "dir"],
+  barrio: ["barrio", "barrio de residencia", "barrio o vereda", "barrio vereda", "sector", "urbanizacion"],
+  puesto_votacion: ["puesto de votacion", "puesto", "lugar de votacion", "sitio de votacion", "puesto votacion"],
+  mesa: ["mesa", "mesa de votacion", "no mesa", "no de mesa"],
+  municipio_verificacion: ["municipio", "municipio de votacion", "verificacion", "censo"],
+  lider: ["lider", "referente", "responsable", "lider responsable", "nombre del lider", "quien lo trae", "traido por", "referido por", "recomendado por"],
+  coordinador: ["coordinador", "coordinadora", "coordinador de zona"],
+  observaciones: ["observaciones", "observacion", "notas", "nota", "comentarios", "comentario"],
 };
+// Palabra clave dentro del encabezado ("Nombre del líder" → líder, no nombre).
+const PALABRAS_CLAVE: [CampoCampana, RegExp][] = [
+  ["lider", /\b(lider|referente|responsable)\b/],
+  ["coordinador", /\bcoordinador/],
+  ["apellidos", /\bapellidos?\b/],
+  ["cedula", /\b(cedula|documento|identificacion)\b/],
+  ["celular", /\b(celular|telefono|whatsapp)\b/],
+  ["direccion", /\bdireccion\b/],
+  ["barrio", /\bbarrio\b/],
+  ["puesto_votacion", /\bpuesto\b/],
+  ["mesa", /\bmesa\b/],
+  ["observaciones", /\bobservacion/],
+  ["nombre", /\bnombres?\b/],
+];
 const OBLIGATORIOS: CampoCampana[] = ["nombre", "cedula", "lider"];
 
 /** Encabezado comparable: sin tildes, minúsculas, sin signos ni espacios de más. */
 export const claveEncabezado = (e: string) =>
   normalizar(e).replace(/[^a-z0-9# ]/g, " ").replace(/\s+/g, " ").trim();
 
-/** Si la hoja tiene el formato de la campaña, devuelve campo → encabezado. Si no, null. */
-export function detectarFormatoCampana(encabezados: string[]): Partial<Record<CampoCampana, string>> | null {
+/**
+ * Propone qué columna del archivo corresponde a cada campo (campo → encabezado).
+ * Cada columna se usa una sola vez. La usuaria puede corregirlo antes de importar.
+ */
+export function proponerColumnas(encabezados: string[]): Partial<Record<CampoCampana, string>> {
   const columnas: Partial<Record<CampoCampana, string>> = {};
+  const usados = new Set<string>();
+  const exactos = new Map<string, CampoCampana>();
+  for (const [campo, lista] of Object.entries(SINONIMOS) as [CampoCampana, string[]][]) for (const x of lista) exactos.set(x, campo);
   for (const e of encabezados) {
-    const campo = ENCABEZADOS[claveEncabezado(e)];
-    if (campo && !columnas[campo]) columnas[campo] = e;
+    const campo = exactos.get(claveEncabezado(e));
+    if (campo && !columnas[campo]) {
+      columnas[campo] = e;
+      usados.add(e);
+    }
   }
+  for (const [campo, re] of PALABRAS_CLAVE) {
+    if (columnas[campo]) continue;
+    const e = encabezados.find((x) => !usados.has(x) && re.test(claveEncabezado(x)));
+    if (e) {
+      columnas[campo] = e;
+      usados.add(e);
+    }
+  }
+  return columnas;
+}
+
+/** Si la hoja tiene el formato de la campaña (nombre, cédula y líder), devuelve campo → encabezado. Si no, null. */
+export function detectarFormatoCampana(encabezados: string[]): Partial<Record<CampoCampana, string>> | null {
+  const columnas = proponerColumnas(encabezados);
   return OBLIGATORIOS.every((c) => columnas[c]) ? columnas : null;
 }
 
@@ -60,14 +112,19 @@ export function detectarFormatoCampana(encabezados: string[]): Partial<Record<Ca
 // 2. Filas del archivo → filas mapeadas (el líder va en `referente`)
 // ---------------------------------------------------------------------------
 const CAMPOS_FILA: CampoCampana[] = [
-  "nombre", "cedula", "celular", "direccion", "barrio", "puesto_votacion", "mesa", "municipio_verificacion", "coordinador",
+  "nombre", "cedula", "celular", "direccion", "barrio", "puesto_votacion", "mesa", "municipio_verificacion", "coordinador", "observaciones",
 ];
 
+/**
+ * Filas del archivo → filas mapeadas. Si hay columna de apellidos, se une al nombre.
+ * `liderFijo`: líder de las filas que no traen uno (o de todas, si no hay columna de líder).
+ */
 export function filasCampana(
   filas: FilaArchivo[],
   columnas: Partial<Record<CampoCampana, string>>,
   primeraFila = 1,
   condiciones: Condicion[] = [],
+  liderFijo: string | null = null,
 ): FilaMapeada[] {
   const salida: FilaMapeada[] = [];
   filas.forEach((f, i) => {
@@ -79,8 +136,11 @@ export function filasCampana(
       const t = col ? textoCelda(f[col]) : "";
       if (t) datos[campo as Campo] = t;
     }
-    const lider = columnas.lider ? textoCelda(f[columnas.lider]) : "";
-    salida.push({ fila: primeraFila + i, datos, referente: lider && lider !== "-" ? lider : null });
+    const apellidos = columnas.apellidos ? textoCelda(f[columnas.apellidos]) : "";
+    if (apellidos && apellidos !== "-") datos.nombre = [datos.nombre, apellidos].filter(Boolean).join(" ");
+    const celda = columnas.lider ? textoCelda(f[columnas.lider]) : "";
+    const lider = celda && celda !== "-" ? celda : liderFijo?.trim() || "";
+    salida.push({ fila: primeraFila + i, datos, referente: lider || null });
   });
   return salida;
 }
@@ -105,7 +165,19 @@ export type ReferenteExistente = {
   municipio_verificacion: string | null;
   coordinador: string | null;
 };
-export type PersonaExistente = { id: string; nombre: string; cedula: string | null; referentes: { id: string; nombre: string }[] };
+export type PersonaExistente = {
+  id: string;
+  nombre: string;
+  cedula: string | null;
+  referentes: { id: string; nombre: string }[];
+  // Para completar datos vacíos (si no vienen, no se completa nada).
+  celular?: string | null;
+  direccion?: string | null;
+  barrio?: string | null;
+  puesto_votacion?: string | null;
+  mesa?: number | null;
+  municipio_verificacion?: string | null;
+};
 export type ExistentesCampana = { personas: PersonaExistente[]; referentes: ReferenteExistente[] };
 
 export type Resolucion = "mismo" | "otro";
@@ -121,6 +193,7 @@ type Nuevo = { cat: Catalogo; nombre: string };
 export type FilaPlan = { fila: number | null; nombre: string; detalle: string };
 export type LiderNuevo = { clave: string; fila: number | null; registro: FilaReferente; nuevos: Nuevo[]; personas: number };
 export type LiderCompletar = { id: string; nombre: string; fila: number; campos: Record<string, string | number>; nuevos: Nuevo[] };
+export type PersonaCompletar = { id: string; nombre: string; fila: number; campos: Record<string, string | number>; nuevos: Nuevo[] };
 export type PersonaNueva = {
   fila: number;
   registro: FilaPersona;
@@ -135,6 +208,8 @@ export type Plan = {
   lideresNuevos: LiderNuevo[];
   lideresCompletar: LiderCompletar[];
   personasNuevas: PersonaNueva[];
+  /** Personas que ya existen y a las que el archivo les llena datos vacíos. */
+  personasCompletar: PersonaCompletar[];
   existentes: FilaPlan[];
   avisos: FilaPlan[];
   problemas: FilaPlan[];
@@ -151,6 +226,15 @@ const ETIQUETAS: Record<string, string> = {
   cedula: "cédula", celular: "celular", direccion: "dirección", barrio: "barrio",
   puesto_votacion: "puesto", mesa: "mesa", municipio_verificacion: "verificación", coordinador: "coordinador",
 };
+// Campos que se completan en una persona existente (solo si están vacíos; nunca nombre ni cédula).
+export const COMPLETABLES_PERSONA = ["celular", "direccion", "barrio", "puesto_votacion", "mesa", "municipio_verificacion"] as const;
+
+/** Marcas que deja la importación en las observaciones (las busca el panel de Revisión). */
+export const notaCedulaNoValida = (original: string) => `Cédula no válida en el Excel: «${original}». Revisar.`;
+export const notaCedulaRepetida = (ced: string, otro: string, fila: number) =>
+  `Cédula ${ced} repetida en el Excel: también la tiene ${otro} (fila ${fila}). Revisar.`;
+const conNota = (nota: string, obs?: string) => [nota, obs?.trim()].filter(Boolean).join(" ");
+
 const CAT_DE_CAMPO: Partial<Record<string, Catalogo>> = { barrio: "barrio", puesto_votacion: "puesto_votacion" };
 
 // "Pedro Molina" ~ "Pedro Molinas": misma primera palabra y la segunda igual o con una letra de diferencia.
@@ -179,6 +263,8 @@ type FilaPrep = {
   datos: Partial<Record<Campo, string>>;
   problema: string | null;
   aviso: string | null;
+  /** Cédula del archivo que no se pudo usar (no válida): la fila se importa sin ella. */
+  cedulaMala: string | null;
 };
 
 type Grupo = {
@@ -210,7 +296,7 @@ export function analizarCampana(
 ): Plan {
   const plan: Plan = {
     lideresNuevos: [], lideresCompletar: [], personasNuevas: [],
-    existentes: [], avisos: [], problemas: [], dudas: [], sinLider: 0,
+    personasCompletar: [], existentes: [], avisos: [], problemas: [], dudas: [], sinLider: 0,
   };
   const alcance = opciones.filtro?.alcance ?? "todo";
   const soloDe = opciones.filtro?.lideres?.length ? new Set(opciones.filtro.lideres.map(normalizar)) : null;
@@ -223,7 +309,10 @@ export function analizarCampana(
   const sinLider: FilaPrep[] = [];
   for (const f of filas) {
     const nombre = (f.datos.nombre ?? "").trim();
-    const prep = prepararCampos(f.datos);
+    // Cédula no válida: la fila no se pierde; se importa sin cédula y con una nota para Revisión.
+    const original = f.datos.cedula?.trim() ?? "";
+    const mala = original && !VACIOS.has(normalizar(original)) && limpiarCedula(original).error ? original : null;
+    const prep = prepararCampos(mala ? { ...f.datos, cedula: undefined } : f.datos);
     const p: FilaPrep = {
       fila: f.fila,
       nombre: nombre || "(sin nombre)",
@@ -231,6 +320,7 @@ export function analizarCampana(
       datos: prep.datos,
       problema: nombre ? prep.problema : "Fila sin nombre.",
       aviso: prep.aviso,
+      cedulaMala: mala,
     };
     const lider = (f.referente ?? "").trim();
     if (!lider) {
@@ -288,6 +378,9 @@ export function analizarCampana(
     for (const c of g.copias) anotar.existentes.push({ fila: c.fila, nombre: c.nombre, detalle: "Fila del líder repetida" });
 
     let ced: string | null = null;
+    if (g.propia?.cedulaMala) {
+      anotar.problemas.push({ fila: g.propia.fila, nombre: g.propia.nombre, detalle: `Fila del líder: cédula no válida («${g.propia.cedulaMala}»); el líder queda sin cédula.` });
+    }
     if (g.propia?.problema) {
       anotar.problemas.push({ fila: g.propia.fila, nombre: g.propia.nombre, detalle: `Fila del líder: ${g.propia.problema}` });
     } else if (g.propia?.datos.cedula) {
@@ -379,21 +472,50 @@ export function analizarCampana(
   }
 
   // --- personas ---
-  const cedulasVistas = new Map<string, number>(); // cédula → fila donde apareció primero
+  const cedulasVistas = new Map<string, { fila: number; nombre: string }>(); // cédula → primera fila donde apareció
   for (const g of grupos.values()) {
     const ced = cedulaLider.get(g.clave);
-    if (ced && g.propia) cedulasVistas.set(ced, g.propia.fila);
+    if (ced && g.propia) cedulasVistas.set(ced, { fila: g.propia.fila, nombre: g.propia.nombre });
   }
+  const completarPorId = new Map<string, PersonaCompletar>();
+
+  // Persona que ya existe: se le llenan los datos vacíos que trae el archivo (nunca se sobrescribe).
+  const completar = (ex: PersonaExistente, p: FilaPrep): boolean => {
+    const datos = { ...p.datos, nombre: p.nombre };
+    delete datos.coordinador;
+    delete datos.cedula;
+    delete datos.observaciones;
+    const r = leerPersona(aFormData(datos), true, catalogos, opciones.ahora);
+    const campos: Record<string, string | number> = {};
+    for (const c of COMPLETABLES_PERSONA) {
+      if (r.errores[c] || !(c in ex)) continue;
+      if (vacio(ex[c]) && !vacio(r.fila[c])) campos[c] = r.fila[c] as string | number;
+    }
+    const previo = completarPorId.get(ex.id);
+    if (previo) for (const k of Object.keys(campos)) if (k in previo.campos) delete campos[k];
+    if (!Object.keys(campos).length) return false;
+    const nuevos = r.nuevos.filter((x) => Object.entries(CAT_DE_CAMPO).some(([campo, cat]) => cat === x.cat && campo in campos));
+    if (previo) {
+      Object.assign(previo.campos, campos);
+      previo.nuevos.push(...nuevos);
+    } else {
+      const item = { id: ex.id, nombre: ex.nombre, fila: p.fila, campos, nuevos };
+      completarPorId.set(ex.id, item);
+      plan.personasCompletar.push(item);
+    }
+    return true;
+  };
   const sinCedulaVistas = new Set<string>();
   const nuevoPorClave = new Map(plan.lideresNuevos.map((l) => [l.clave, l]));
 
   const procesarPersona = (p: FilaPrep, g: Grupo | null) => {
     const liderNombre = g ? lideresPorNombre.get(g.clave)! : null;
     if (p.problema) return void plan.problemas.push({ fila: p.fila, nombre: p.nombre, detalle: p.problema });
-    const ced = p.datos.cedula ?? null;
+    const cedArchivo = p.datos.cedula ?? null;
+    const ced0 = cedArchivo;
 
     // Una persona no puede ser líder.
-    const liderCed = ced ? lideresPorCedula.get(ced) : undefined;
+    const liderCed = ced0 ? lideresPorCedula.get(ced0) : undefined;
     // Misma cédula que su propio líder (con el nombre escrito distinto): es el líder, no una persona.
     if (liderCed && g && liderCed.clave === g.clave) {
       return void plan.existentes.push({ fila: p.fila, nombre: p.nombre, detalle: `Es el mismo líder (misma cédula que ${liderNombre})` });
@@ -403,12 +525,15 @@ export function analizarCampana(
       return void plan.avisos.push({ fila: p.fila, nombre: p.nombre, detalle: `Es líder; aparece bajo ${liderNombre ?? "ningún líder"}. No se crea como persona.` });
     }
 
+    let nota = p.cedulaMala ? notaCedulaNoValida(p.cedulaMala) : null;
+    let ced = cedArchivo;
     if (ced) {
       const previa = cedulasVistas.get(ced);
       if (previa !== undefined) {
-        return void plan.problemas.push({ fila: p.fila, nombre: p.nombre, detalle: `Cédula repetida en el archivo (fila ${previa})` });
-      }
-      cedulasVistas.set(ced, p.fila);
+        // Como en la primera importación: la primera fila conserva la cédula; esta queda sin ella, con nota.
+        nota = notaCedulaRepetida(ced, previa.nombre, previa.fila);
+        ced = null;
+      } else cedulasVistas.set(ced, { fila: p.fila, nombre: p.nombre });
     }
 
     // Líder resuelto
@@ -425,19 +550,27 @@ export function analizarCampana(
     // ¿Ya existe?
     if (ced && perPorCedula.has(ced)) {
       const ex = perPorCedula.get(ced)!;
+      const lleno = conPersonas && completar(ex, p);
       if (!g || (refId && ex.referentes.some((r) => r.id === refId))) {
-        return void plan.existentes.push({ fila: p.fila, nombre: p.nombre, detalle: `Ya existe (${ex.nombre})` });
+        if (!lleno) plan.existentes.push({ fila: p.fila, nombre: p.nombre, detalle: `Ya existe (${ex.nombre})` });
+        return;
       }
       const con = ex.referentes.map((r) => r.nombre).join(", ");
-      return void plan.avisos.push({ fila: p.fila, nombre: p.nombre, detalle: con ? `Ya está con ${con}. Se omite.` : "Ya existe sin líder. Se omite." });
+      const sigue = lleno ? "Se completan sus datos, pero no se vincula." : "Se omite.";
+      return void plan.avisos.push({ fila: p.fila, nombre: p.nombre, detalle: con ? `Ya está con ${con}. ${sigue}` : `Ya existe sin líder. ${sigue}` });
     }
     if (!ced) {
       const k = `${p.clave}|${g?.clave ?? ""}`;
       if (sinCedulaVistas.has(k)) return void plan.existentes.push({ fila: p.fila, nombre: p.nombre, detalle: "Fila repetida en el archivo" });
       sinCedulaVistas.add(k);
-      const mismos = perPorNombre.get(p.clave) ?? [];
-      if (mismos.some((x) => (refId ? x.referentes.some((r) => r.id === refId) : !g && x.referentes.every((r) => esSinLider(r.nombre))))) {
-        return void plan.existentes.push({ fila: p.fila, nombre: p.nombre, detalle: "Ya existe (mismo nombre y líder, sin cédula)" });
+      const mismos = (perPorNombre.get(p.clave) ?? []).filter((x) =>
+        refId ? x.referentes.some((r) => r.id === refId) : !g && x.referentes.every((r) => esSinLider(r.nombre)),
+      );
+      if (mismos.length) {
+        if (!(mismos.length === 1 && completar(mismos[0]!, p))) {
+          plan.existentes.push({ fila: p.fila, nombre: p.nombre, detalle: "Ya existe (mismo nombre y líder, sin cédula)" });
+        }
+        return;
       }
     }
 
@@ -449,11 +582,14 @@ export function analizarCampana(
     const extra: Record<string, string> = opciones.todasAutorizaron ? { autorizacion_datos: "on" } : {};
     const datos = { ...p.datos };
     delete datos.coordinador;
+    if (!ced) delete datos.cedula;
+    if (nota) datos.observaciones = conNota(nota, datos.observaciones);
     const r = leerPersona(aFormData(datos, extra), true, catalogos, opciones.ahora);
     if (Object.keys(r.errores).length) {
       return void plan.problemas.push({ fila: p.fila, nombre: p.nombre, detalle: Object.values(r.errores).join(" ") });
     }
-    if (p.aviso) plan.avisos.push({ fila: p.fila, nombre: p.nombre, detalle: `${p.aviso} Se importa.` });
+    if (p.aviso && ced) plan.avisos.push({ fila: p.fila, nombre: p.nombre, detalle: `${p.aviso} Se importa.` });
+    if (nota) plan.avisos.push({ fila: p.fila, nombre: p.nombre, detalle: `${p.cedulaMala ? `Cédula no válida («${p.cedulaMala}»)` : "Cédula repetida en el archivo"}: se importa sin cédula y queda en Revisión.` });
 
     const lider = !g ? null : refId ? { id: refId } : { clave: g.clave };
     if (g && !refId) nuevoPorClave.get(g.clave)!.personas++;
@@ -490,6 +626,7 @@ export function resumenPlan(plan: Plan, max = 10) {
   return {
     lideres_nuevos: plan.lideresNuevos.length,
     lideres_a_completar: plan.lideresCompletar.length,
+    personas_a_completar: plan.personasCompletar.length,
     personas_nuevas: plan.personasNuevas.length,
     ya_existen: plan.existentes.length,
     avisos: plan.avisos.length,
@@ -537,7 +674,7 @@ export function planDesdeMapeo(
     existentes: c.existentes.map((e) => ({ fila: e.fila, nombre: e.nombre, detalle: e.motivo })),
     avisos: avisos.map((a) => ({ fila: a.fila, nombre: a.nombre, detalle: `${a.motivo} Se importa.` })),
     problemas: c.problemas.map((p) => ({ fila: p.fila, nombre: p.nombre, detalle: p.motivo })),
-    dudas: [], sinLider: 0,
+    personasCompletar: [], dudas: [], sinLider: 0,
   };
   for (const n of c.nuevos) {
     if (n.tipo === "persona") {

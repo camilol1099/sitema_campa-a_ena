@@ -154,7 +154,7 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   Cada 6 horas son ~124 al mes. No bajar de cada hora (~744) sin consultarlo; si se pasa, Vercel bloquea las
   ejecuciones hasta el siguiente periodo.
 - Sin sesión, las rutas `/api/*` responden 401 con un mensaje (no redirigen al login).
-- **Pruebas de aceptación** (`scripts/aceptacion.mjs`, `npm run test:aceptacion`): 44 pruebas en un navegador real
+- **Pruebas de aceptación** (`scripts/aceptacion.mjs`, `npm run test:aceptacion`): 46 pruebas en un navegador real
   contra la app en `localhost:3107` (o la URL que se le pase). Crean y borran registros "Prueba Aceptacion …"
   (cédulas 91003…) en la base real y dejan rastro en el historial. Correrlas antes de cada despliegue.
 
@@ -241,6 +241,11 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
   (`filtrar_importacion`) o, si el formato no se reconoce, el mapeo (`proponer_mapeo`). Una vista previa por
   secciones y un solo lote (`importar_lote`): crea líderes y personas y completa líderes existentes (solo campos
   vacíos). "Deshacer lote" (`deshacer_lote`) borra lo creado y restaura lo completado si nadie lo editó después.
+- **Importar Excel sin el asistente** (2026-12-10): pantalla `/importar` (botón «Importar Excel» en Líderes; no gasta IA).
+  Reconoce otras plantillas (`SINONIMOS` / `proponerColumnas` en `lib/campana.ts`), la usuaria corrige las columnas y puede
+  elegir un líder para todo el archivo. Personas que ya existen: se completan solo campos vacíos (`importar_lote(p_completar_personas)`,
+  se deshace con el lote). Cédula no válida o repetida en el archivo: la persona se importa sin cédula y con nota → Revisión
+  (`MARCA_NO_VALIDA` / `MARCA_REPETIDA`). Detalle en `docs/FORMATO_EXCEL.md`.
 - Cédula: una sola regla (`limpiarCedula` en `lib/validacion.ts`): sin puntos/espacios/comas, 6 a 10 dígitos;
   una cédula no puede estar en personas y referentes a la vez (también lo impide un trigger en la base).
 

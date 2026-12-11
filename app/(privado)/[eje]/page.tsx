@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { BotonNuevaPersona, BotonNuevoReferente } from "@/components/botones-acciones";
 import FichaPersona from "@/components/ficha-persona";
 import ListaReferentes from "@/components/lista-referentes";
 import PanelReferente from "@/components/panel-referente";
-import { IconoAlerta, IconoCheck, IconoCruce, IconoPersonas, Vidrio } from "@/components/ui";
+import { claseBoton, IconoAlerta, IconoCheck, IconoCruce, IconoPersonas, Vidrio } from "@/components/ui";
 import {
   cifrasEje,
   persona as cargarPersona,
@@ -74,7 +75,12 @@ export default async function PaginaEje({ params, searchParams }: PageProps<"/[e
             {top && `${top.nombre} es quien más aporta, con ${fmt(top.total_personas)}.`}
           </p>
         </div>
-        <div className="flex flex-none gap-2.5">
+        <div className="flex flex-none flex-wrap gap-2.5">
+          {conf.tipo === "lider" && (
+            <Link href="/importar" className={claseBoton("sec")}>
+              Importar Excel
+            </Link>
+          )}
           <BotonNuevaPersona referentes={referentes} referenteInicial={refDelEje?.id} />
           <BotonNuevoReferente tipo={conf.tipo} />
         </div>

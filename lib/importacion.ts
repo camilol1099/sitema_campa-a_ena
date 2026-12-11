@@ -139,7 +139,7 @@ export function aplicarMapeo(filas: FilaArchivo[], m: Mapeo, primeraFila = 1): F
 // ---------------------------------------------------------------------------
 
 // Celdas que significan "sin dato". ("no" ya no: puede ser un valor real.)
-const VACIOS = new Set(["-", "--", "n/a", "na", "sin dato"]);
+export const VACIOS = new Set(["-", "--", "n/a", "na", "sin dato"]);
 const SINONIMOS_VERIFICACION: Record<string, string> = {
   "no se encuentra en el censo": "No está en el censo",
   "vota en valledupar": "Valledupar",

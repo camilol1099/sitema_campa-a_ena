@@ -392,7 +392,11 @@ function TarjetaBorrador({ borrador, alTerminar }: { borrador: Borrador; alTermi
 // Importación: vista previa única por secciones (sin IA) → Importar → Deshacer lote.
 // Formato de la campaña: lib/campana.ts y docs/FORMATO_EXCEL.md.
 // ---------------------------------------------------------------------------
-type FuenteImportacion = { modo: "mapeo"; mapeo: Mapeo } | { modo: "campana"; hoja: string; filtro: FiltroCampana };
+/** "filas": filas ya preparadas por la pantalla Importar Excel (formato de la campaña, sin el asistente). */
+export type FuenteImportacion =
+  | { modo: "mapeo"; mapeo: Mapeo }
+  | { modo: "campana"; hoja: string; filtro: FiltroCampana }
+  | { modo: "filas"; hoja: string; filas: FilaMapeada[] };
 type TonoSeccion = "ok" | "nota" | "neutro" | "aviso";
 const COLOR_TONO: Record<TonoSeccion, string> = {
   ok: "bg-ok text-ok-ink",
@@ -444,7 +448,7 @@ function Casilla({ marcada, alCambiar, children, desactivada }: { marcada: boole
   );
 }
 
-function TarjetaImportacion({
+export function TarjetaImportacion({
   fuente,
   archivo,
   libro,
@@ -472,11 +476,11 @@ function TarjetaImportacion({
     f: FilaMapeada[],
     cambios: { resoluciones?: Record<string, Resolucion> } = {},
   ): EntradaImportacion =>
-    fuente.modo === "campana"
+    fuente.modo !== "mapeo"
       ? {
           modo: "campana",
           filas: f,
-          filtro: { alcance: fuente.filtro.alcance, lideres: fuente.filtro.lideres },
+          filtro: fuente.modo === "campana" ? { alcance: fuente.filtro.alcance, lideres: fuente.filtro.lideres } : { alcance: "todo" },
           resoluciones: cambios.resoluciones ?? resoluciones,
           todasAutorizaron,
         }
@@ -487,14 +491,18 @@ function TarjetaImportacion({
     if (iniciado.current) return;
     iniciado.current = true;
     (async () => {
-      const nombreHoja = fuente.modo === "campana" ? fuente.hoja : fuente.mapeo.hoja;
+      const nombreHoja = fuente.modo === "mapeo" ? fuente.mapeo.hoja : fuente.hoja;
       const hoja = libro?.hojas.find((h) => h.nombre === nombreHoja);
-      if (!libro || !hoja) {
+      if (fuente.modo !== "filas" && (!libro || !hoja)) {
         setError("El archivo ya no está cargado. Adjúntelo de nuevo.");
         return;
       }
       let mapeadas: FilaMapeada[];
-      if (fuente.modo === "campana") {
+      if (fuente.modo === "filas") {
+        mapeadas = fuente.filas;
+      } else if (!hoja) {
+        return;
+      } else if (fuente.modo === "campana") {
         const columnas = detectarFormatoCampana(hoja.encabezados);
         if (!columnas) {
           setError("La hoja no tiene el formato de la campaña.");
@@ -581,7 +589,7 @@ function TarjetaImportacion({
       ]
     : [];
   const ref = v?.etiquetaReferentes ?? "Líderes";
-  const etiqueta = fuente.modo === "campana" ? `${archivo} · ${fuente.hoja}` : archivo;
+  const etiqueta = fuente.modo === "mapeo" ? archivo : `${archivo} · ${fuente.hoja}`;
 
   return (
     <>
@@ -629,6 +637,7 @@ function TarjetaImportacion({
             <SeccionFilas titulo={`${ref} nuevos`} filas={v.lideresNuevos} tono="ok" />
             <SeccionFilas titulo={`${ref} a completar`} filas={v.lideresCompletar} tono="ok" />
             <SeccionFilas titulo="Personas nuevas" filas={v.personasNuevas} tono="ok" />
+            <SeccionFilas titulo="Personas a completar (solo datos vacíos)" filas={v.personasCompletar} tono="ok" />
             <SeccionFilas titulo="Ya existen (se omiten)" filas={v.existentes} tono="neutro" />
             <SeccionFilas titulo="Avisos" filas={v.avisos} tono="nota" abierta={v.avisos.length > 0 && v.avisos.length <= 10} />
             <SeccionFilas titulo="Problemas (no se importan)" filas={v.problemas} tono="aviso" abierta={v.problemas.length > 0 && v.problemas.length <= 10} />

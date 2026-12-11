@@ -12,6 +12,7 @@
 //   OMITIR=F6,F7,F8,F9 (las de importar Excel).
 // - Navegador: Edge instalado (cambiar con NAVEGADOR=chrome). Capturas de fallas en data/capturas/.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright-core";
@@ -841,6 +842,78 @@ console.log("\nA. Acceso y seguridad");
       await sb.from("barrios").update({ ubicacion_confirmada: false }).in("nombre", dos);
     }
   }, page);
+
+  // =====================================================================
+  console.log("\nL. Importar Excel (sin el asistente)");
+  {
+    // Archivo de prueba con OTRA plantilla (título arriba, nombres y apellidos aparte, sin columna de líder).
+    const XLSX = createRequire(join(raiz, "package.json"))("xlsx");
+    const archivo = join(raiz, "data", "prueba-plantilla.xlsx");
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+      ["LISTADO DE APOYO"],
+      [],
+      ["N°", "Nombres", "Apellidos", "C.C.", "Teléfono / WhatsApp", "Barrio de residencia", "Notas"],
+      [1, "Prueba Aceptacion", "Plantilla Uno", "91.003.000.71", "3000000071", "Barrio Prueba Aceptacion", "nota uno"],
+      [2, "Prueba Aceptacion", "Plantilla Dos", "12AB", "3000000072", "", ""],
+      [3, "Prueba Aceptacion", "Completar", "9100300073", "3000000073", "", ""],
+    ]), "Hoja1");
+    XLSX.writeFile(wb, archivo);
+    // Persona que ya existe con el celular vacío: el archivo se lo completa.
+    const { data: ex } = await sb.from("personas").insert({ nombre: "Prueba Aceptacion Completar", cedula: "9100300073" }).select("id").single();
+    await sb.from("vinculos").insert({ persona_id: ex.id, referente_id: liderId });
+    let loteL = null;
+
+    await prueba("L1", "Importar Excel con otra plantilla: reconoce las columnas y muestra la vista previa sin guardar", async () => {
+      await page.goto(`${BASE}/lideres`);
+      await page.getByRole("link", { name: "Importar Excel" }).click();
+      await page.waitForURL(/\/importar/);
+      await page.getByLabel("Archivo de Excel").setInputFiles(archivo);
+      await page.getByText("Revise qué columna es cada dato").waitFor();
+      afirmar((await page.getByRole("combobox", { name: "Nombre *", exact: true }).inputValue()) === "Nombres", "no reconoció la columna del nombre");
+      afirmar((await page.getByRole("combobox", { name: "Cédula", exact: true }).inputValue()) === "C.C.", "no reconoció la cédula");
+      afirmar((await page.getByRole("combobox", { name: "Celular", exact: true }).inputValue()) === "Teléfono / WhatsApp", "no reconoció el celular");
+      await page.getByRole("combobox", { name: "Líder para todo el archivo" }).selectOption(LIDER);
+      await page.getByRole("button", { name: "Ver la vista previa" }).click();
+      await page.getByText(/se importan/).waitFor({ timeout: 30000 });
+      await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
+      const t = await page.locator('section[aria-label="Vista previa"]').innerText();
+      afirmar(/Prueba Aceptacion Plantilla Uno/.test(t) && /Con Prueba Aceptacion Lider/.test(t), "faltan las personas nuevas con su líder");
+      afirmar(/Cédula no válida \(«12AB»\)/.test(t), "no avisa la cédula no válida");
+      afirmar(/Personas a completar[\s\S]*Prueba Aceptacion Completar[\s\S]*Agrega: celular/.test(t), "no propone completar el celular");
+      afirmar((await sb.from("personas").select("id").like("nombre", "Prueba Aceptacion Plantilla%")).data.length === 0, "guardó antes de confirmar");
+    }, page);
+
+    await prueba("L2", "Importar: la cédula mala va a Revisión, completa solo lo vacío y «Deshacer» lo devuelve todo", async () => {
+      await page.getByRole("button", { name: /^Importar \d+$/ }).click();
+      await page.getByText(/Se importaron/).waitFor({ timeout: 60000 });
+      const { data: lote } = await sb.from("importaciones").select("id").eq("archivo_nombre", "prueba-plantilla.xlsx").is("deshecha_at", null).order("created_at", { ascending: false }).limit(1).single();
+      loteL = lote.id;
+      const { data: per } = await sb.from("personas").select("nombre,cedula,celular,barrio,observaciones").eq("lote_id", lote.id).order("nombre");
+      afirmar(per.length === 2, `personas nuevas: ${per.length}`);
+      const dos = per.find((x) => x.nombre.endsWith("Dos"));
+      afirmar(dos && dos.cedula === null && /Cédula no válida en el Excel: «12AB»/.test(dos.observaciones ?? ""), "la de cédula mala no quedó sin cédula y con nota");
+      const uno = per.find((x) => x.nombre.endsWith("Uno"));
+      afirmar(uno?.cedula === "9100300071" && uno.barrio === "Barrio Prueba Aceptacion" && uno.observaciones === "nota uno", "la persona nueva no quedó con sus datos");
+      afirmar((await sb.from("personas").select("celular").eq("id", ex.id).single()).data.celular === "3000000073", "no completó el celular");
+      const { data: vs } = await sb.from("vinculos").select("referente_id").eq("lote_id", lote.id);
+      afirmar(vs.length === 2 && vs.every((v) => v.referente_id === liderId), "no quedaron con el líder elegido");
+      const p2 = await page.context().newPage();
+      escuchar(p2);
+      await p2.goto(`${BASE}/revision`);
+      await quieta(p2);
+      await p2.getByRole("button", { name: /^Cédula no válida/ }).click();
+      const enRevision = await p2.getByText("Prueba Aceptacion Plantilla Dos").first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+      await p2.close();
+      afirmar(enRevision, "no aparece en Revisión");
+      await page.getByRole("button", { name: "Deshacer" }).click();
+      await page.getByText(/Se deshizo el lote/).waitFor({ timeout: 60000 });
+      afirmar((await sb.from("personas").select("id").eq("lote_id", loteL)).data.length === 0, "quedaron personas del lote");
+      afirmar((await sb.from("personas").select("celular").eq("id", ex.id).single()).data.celular === null, "no devolvió el celular a vacío");
+      return "2 nuevas + 1 completada, deshecho";
+    }, page);
+    await sb.from("personas").delete().eq("id", ex.id);
+  }
 
   // =====================================================================
   console.log("\nJ. Eliminar");

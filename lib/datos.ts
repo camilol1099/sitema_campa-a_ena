@@ -209,6 +209,8 @@ export type Revision = {
 const COLUMNAS_REVISION = "id,nombre,cedula,celular,direccion,barrio,observaciones";
 /** Marca que dejó la importación del Excel cuando la cédula estaba repetida. */
 export const MARCA_REPETIDA = "Cédula % repetida en el Excel%";
+/** Marca que deja la importación cuando la cédula del Excel no era válida (la persona queda sin cédula). */
+export const MARCA_NO_VALIDA = "Cédula no válida en el Excel%";
 
 export const revision = cache(async (): Promise<Revision> => {
   const supabase = await crearClienteServidor();
@@ -227,7 +229,7 @@ export const revision = cache(async (): Promise<Revision> => {
       ).map((v) => v.persona_id)
     : [];
 
-  const [sinLider, cedulaInvalida, repetidaExcel] = await Promise.all([
+  const [sinLider, cedulaInvalida, repetidaExcel, noValidaExcel] = await Promise.all([
     idsSinLider.length
       ? supabase.from("personas").select(COLUMNAS_REVISION).in("id", idsSinLider).order("nombre")
       : Promise.resolve({ data: [], error: null }),
@@ -239,8 +241,9 @@ export const revision = cache(async (): Promise<Revision> => {
       .order("nombre")
       .limit(500),
     supabase.from("personas").select(COLUMNAS_REVISION).is("cedula", null).ilike("observaciones", MARCA_REPETIDA).order("nombre").limit(500),
+    supabase.from("personas").select(COLUMNAS_REVISION).is("cedula", null).ilike("observaciones", MARCA_NO_VALIDA).order("nombre").limit(500),
   ]);
-  const listas = [sinLider, cedulaInvalida, repetidaExcel].map((r) => revisar<Omit<PersonaRevision, "referentes">[]>(r));
+  const listas = [sinLider, cedulaInvalida, repetidaExcel, noValidaExcel].map((r) => revisar<Omit<PersonaRevision, "referentes">[]>(r));
 
   // Líderes actuales de cada persona (para mostrarlos en la fila).
   const ids = [...new Set(listas.flat().map((p) => p.id))];
@@ -260,7 +263,8 @@ export const revision = cache(async (): Promise<Revision> => {
   return {
     sinLiderId,
     sinLider: conRefs(listas[0]!),
-    cedulaInvalida: conRefs(listas[1]!),
+    // Cédula no válida: la que quedó guardada mal y la que llegó mal en un Excel (quedó vacía, con nota).
+    cedulaInvalida: conRefs([...listas[1]!, ...listas[3]!].sort((x, y) => x.nombre.localeCompare(y.nombre, "es"))),
     repetidaExcel: conRefs(listas[2]!),
   };
 });

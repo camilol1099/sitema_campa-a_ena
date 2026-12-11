@@ -8,6 +8,7 @@ import {
   detectarFormatoCampana,
   filasCampana,
   parecidos,
+  proponerColumnas,
   resumenPlan,
   type ExistentesCampana,
   type OpcionesCampana,
@@ -82,7 +83,22 @@ describe('reconocer el formato', () => {
   })
   it('sin Lider, NOMBRE o CÉDULA no es el formato', () => {
     expect(detectarFormatoCampana(['NOMBRE', 'CÉDULA', 'BARRIO'])).toBeNull()
-    expect(detectarFormatoCampana(['Nombre completo', 'Documento', 'Líder'])).toBeNull()
+    expect(detectarFormatoCampana(['Nombre completo', 'Teléfono', 'Barrio'])).toBeNull()
+  })
+  it('otras plantillas: sinónimos y palabras clave en los encabezados', () => {
+    expect(detectarFormatoCampana(['Nombre completo', 'Documento', 'Líder'])).toMatchObject({ nombre: 'Nombre completo', cedula: 'Documento', lider: 'Líder' })
+    expect(proponerColumnas(['N°', 'Nombres', 'Apellidos', 'C.C.', 'Teléfono / WhatsApp', 'Barrio de residencia', 'Nombre del líder', 'Lugar de votación', 'Notas'])).toEqual({
+      numero: 'N°', nombre: 'Nombres', apellidos: 'Apellidos', cedula: 'C.C.', celular: 'Teléfono / WhatsApp',
+      barrio: 'Barrio de residencia', lider: 'Nombre del líder', puesto_votacion: 'Lugar de votación', observaciones: 'Notas',
+    })
+  })
+  it('apellidos se unen al nombre; líder fijo para las filas sin líder', () => {
+    const col = proponerColumnas(['Nombres', 'Apellidos', 'Cédula'])
+    const filas = filasCampana([{ Nombres: 'Ana', Apellidos: 'Pérez Gómez', 'Cédula': 9100000080 }, { Nombres: 'Luis', Apellidos: null, 'Cédula': null }], col, 2, [], 'Lider Uno')
+    expect(filas).toEqual([
+      { fila: 2, datos: { nombre: 'Ana Pérez Gómez', cedula: '9100000080' }, referente: 'Lider Uno' },
+      { fila: 3, datos: { nombre: 'Luis' }, referente: 'Lider Uno' },
+    ])
   })
   it('número de fila del Excel y filas vacías fuera', () => {
     expect(FILAS).toHaveLength(HOJA.length - 1)
@@ -109,7 +125,7 @@ describe('líderes: nunca duplicar', () => {
     expect(plan.lideresNuevos.filter((l) => l.clave === 'ana lider prueba')).toHaveLength(1)
     const deAna = plan.personasNuevas.filter((p) => 'clave' in (p.lider ?? {}) && (p.lider as { clave: string }).clave === 'ana lider prueba')
     expect(nombres(deAna.map((p) => ({ nombre: String(p.registro.nombre) })))).toEqual([
-      'Persona Uno', 'Persona Dos', 'Persona Tres', 'Persona Cuatro', 'Persona Repetida A', 'Persona Cedula Corta',
+      'Persona Uno', 'Persona Dos', 'Persona Tres', 'Persona Cuatro', 'Persona Once Digitos', 'Persona Repetida A', 'Persona Repetida B', 'Persona Cedula Corta',
     ])
   })
 
@@ -170,13 +186,21 @@ describe('personas', () => {
     })
   })
 
-  it('cédula de 11 dígitos: problema', () => {
-    expect(porNombre(plan.problemas, 'Persona Once Digitos')).toMatch(/entre 6 y 10/)
+  const nueva = (n: string) => plan.personasNuevas.find((p) => p.registro.nombre === n)?.registro
+
+  it('cédula de 11 dígitos: no se pierde; se importa sin cédula, con nota para Revisión', () => {
+    expect(porNombre(plan.problemas, 'Persona Once Digitos')).toBeUndefined()
+    expect(nueva('Persona Once Digitos')).toMatchObject({ cedula: null, observaciones: 'Cédula no válida en el Excel: «10457122324». Revisar.' })
+    expect(porNombre(plan.avisos, 'Persona Once Digitos')).toMatch(/queda en Revisión/)
   })
 
-  it('cédula repetida en el archivo: problema en la segunda fila', () => {
-    expect(porNombre(plan.problemas, 'Persona Repetida B')).toMatch(/Cédula repetida en el archivo \(fila 24\)/)
-    expect(porNombre(plan.problemas, 'Persona Repetida A')).toBeUndefined()
+  it('cédula repetida en el archivo: la primera la conserva; la segunda sin cédula y con nota', () => {
+    expect(nueva('Persona Repetida A')).toMatchObject({ cedula: '9100000050' })
+    expect(nueva('Persona Repetida B')).toMatchObject({
+      cedula: null,
+      observaciones: 'Cédula 9100000050 repetida en el Excel: también la tiene Persona Repetida A (fila 24). Revisar.',
+    })
+    expect(plan.problemas.map((p) => p.nombre)).not.toContain('Persona Repetida B')
   })
 
   it('ya existe con otro líder: aviso y se omite', () => {
@@ -257,5 +281,36 @@ describe('filtros y resumen', () => {
     expect(r.ejemplos.length).toBeLessThanOrEqual(10)
     // Ana, Beto y "Sin líder asignado"
     expect(r).toMatchObject({ lideres_nuevos: 3, lideres_a_completar: 1, posibles_mismos_lideres: 1 })
+  })
+})
+
+describe('personas que ya existen: completar datos vacíos', () => {
+  const ex: ExistentesCampana = {
+    referentes: [{ id: 'r9', tipo: 'lider', nombre: 'Lider Nueve', cedula: null, celular: null, direccion: null, barrio: null, puesto_votacion: null, mesa: null, municipio_verificacion: null, coordinador: null }],
+    personas: [
+      { id: 'p9', nombre: 'Persona Nueve', cedula: '9100000090', celular: '3000000090', direccion: null, barrio: null, puesto_votacion: null, mesa: null, municipio_verificacion: null, referentes: [{ id: 'r9', nombre: 'Lider Nueve' }] },
+      { id: 'p8', nombre: 'Persona Ocho', cedula: null, celular: null, direccion: null, barrio: null, puesto_votacion: null, mesa: null, municipio_verificacion: null, referentes: [{ id: 'r9', nombre: 'Lider Nueve' }] },
+      { id: 'p7', nombre: 'Persona Siete', cedula: '9100000097', celular: null, direccion: 'Calle 1', barrio: 'Panamá', puesto_votacion: null, mesa: null, municipio_verificacion: null, referentes: [{ id: 'r9', nombre: 'Lider Nueve' }] },
+    ],
+  }
+  const filas = filasCampana([
+    fila('Lider Nueve', 'Persona Nueve', 9100000090, { CELULAR: '3110000000', BARRIO: 'Barrio Nuevo Prueba', Mesa: 4 }),
+    fila('Lider Nueve', 'Persona Ocho', null, { DIRECCION: 'Carrera 2' }),
+    fila('Lider Nueve', 'Persona Siete', 9100000097, { DIRECCION: 'Otra', BARRIO: 'Panamá' }),
+  ], columnas, 2)
+  const plan = analizarCampana(filas, ex, CAT)
+
+  it('solo llena lo vacío (nunca sobrescribe el celular que ya tenía) y agrega el barrio nuevo a la lista', () => {
+    const p9 = plan.personasCompletar.find((p) => p.id === 'p9')!
+    expect(p9.campos).toEqual({ barrio: 'Barrio Nuevo Prueba', mesa: 4 })
+    expect(p9.nuevos).toEqual([{ cat: 'barrio', nombre: 'Barrio Nuevo Prueba' }])
+  })
+  it('sin cédula: se completa si es la única con ese nombre y ese líder', () => {
+    expect(plan.personasCompletar.find((p) => p.id === 'p8')?.campos).toEqual({ direccion: 'Carrera 2' })
+  })
+  it('si no hay nada vacío que llenar, queda como "ya existe"', () => {
+    expect(plan.personasCompletar.map((p) => p.id)).not.toContain('p7')
+    expect(nombres(plan.existentes)).toContain('Persona Siete')
+    expect(plan.personasNuevas).toHaveLength(0)
   })
 })
