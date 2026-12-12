@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { porLotes, porPaginas } from "./paginacion";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import { CATALOGOS, type Catalogo, type Catalogos } from "./catalogos";
 import { NOMBRE_SIN_LIDER } from "./sin-lider";
@@ -34,11 +35,8 @@ const COLUMNAS_RESUMEN =
 export const todosLosReferentes = cache(
   async (): Promise<ReferenteResumen[]> => {
     const supabase = await crearClienteServidor();
-    return revisar(
-      await supabase
-        .from("referentes_resumen")
-        .select(COLUMNAS_RESUMEN)
-        .order("nombre"),
+    return porPaginas<ReferenteResumen>((desde, hasta) =>
+      supabase.from("referentes_resumen").select(COLUMNAS_RESUMEN).order("nombre").order("id").range(desde, hasta),
     );
   },
 );
@@ -69,7 +67,9 @@ export async function personasDeReferente(
   id: string,
 ): Promise<PersonaDeReferente[]> {
   const supabase = await crearClienteServidor();
-  return revisar(await supabase.rpc("personas_de_referente", { p_referente: id }));
+  return porPaginas<PersonaDeReferente>((desde, hasta) =>
+    supabase.rpc("personas_de_referente", { p_referente: id }).order("nombre").order("id").range(desde, hasta),
+  );
 }
 
 export async function persona(id: string): Promise<{
@@ -143,9 +143,9 @@ export const catalogos = cache(async (): Promise<Catalogos> => {
   const cats = Object.keys(CATALOGOS) as Catalogo[];
   const listas = await Promise.all(
     cats.map(async (c) =>
-      revisar<{ nombre: string }[]>(
-        await supabase.from(CATALOGOS[c].tabla).select("nombre").order("nombre").limit(5000),
-      ).map((f) => f.nombre),
+      (await porPaginas<{ nombre: string }>((desde, hasta) =>
+        supabase.from(CATALOGOS[c].tabla).select("nombre").order("nombre").range(desde, hasta),
+      )).map((f) => f.nombre),
     ),
   );
   return Object.fromEntries(cats.map((c, i) => [c, listas[i]])) as Catalogos;
@@ -163,16 +163,16 @@ export async function panelTotales(): Promise<PanelTotal[]> {
 
 export async function panelReferentes(): Promise<PanelReferente[]> {
   const supabase = await crearClienteServidor();
-  return revisar(
-    await supabase
-      .from("panel_referentes")
-      .select("id,nombre,tipo,total_personas"),
+  return porPaginas<PanelReferente>((desde, hasta) =>
+    supabase.from("panel_referentes").select("id,nombre,tipo,total_personas").order("id").range(desde, hasta),
   );
 }
 
 export async function panelBarrios(): Promise<PanelBarrio[]> {
   const supabase = await crearClienteServidor();
-  return revisar(await supabase.from("panel_barrios").select("barrio,sin_barrio,personas"));
+  return porPaginas<PanelBarrio>((desde, hasta) =>
+    supabase.from("panel_barrios").select("barrio,sin_barrio,personas").order("barrio").order("sin_barrio").range(desde, hasta),
+  );
 }
 
 export async function panelCalidad(): Promise<PanelCalidad> {
@@ -212,76 +212,68 @@ export const MARCA_REPETIDA = "Cédula % repetida en el Excel%";
 /** Marca que deja la importación cuando la cédula del Excel no era válida (la persona queda sin cédula). */
 export const MARCA_NO_VALIDA = "Cédula no válida en el Excel%";
 
-export const revision = cache(async (): Promise<Revision> => {
+// La barra solo necesita contar identificadores. Los datos personales y vínculos
+// se leen exclusivamente cuando se abre Revisión. Ambos comparten este índice.
+export const pendientesRevision = cache(async () => {
   const supabase = await crearClienteServidor();
-  const { data: sl } = await supabase
-    .from("referentes")
-    .select("id")
-    .eq("tipo", "lider")
-    .eq("nombre", NOMBRE_SIN_LIDER)
-    .limit(1)
-    .maybeSingle();
-  const sinLiderId = sl?.id ?? null;
-
-  const idsSinLider = sinLiderId
-    ? revisar<{ persona_id: string }[]>(
-        await supabase.from("vinculos").select("persona_id").eq("referente_id", sinLiderId).eq("activo", true).limit(1000),
-      ).map((v) => v.persona_id)
-    : [];
-
-  const [sinLider, cedulaInvalida, repetidaExcel, noValidaExcel] = await Promise.all([
-    idsSinLider.length
-      ? supabase.from("personas").select(COLUMNAS_REVISION).in("id", idsSinLider).order("nombre")
-      : Promise.resolve({ data: [], error: null }),
-    supabase
-      .from("personas")
-      .select(COLUMNAS_REVISION)
-      .not("cedula", "is", null)
-      .filter("cedula", "not.match", "^[0-9]{6,10}$")
-      .order("nombre")
-      .limit(500),
-    supabase.from("personas").select(COLUMNAS_REVISION).is("cedula", null).ilike("observaciones", MARCA_REPETIDA).order("nombre").limit(500),
-    supabase.from("personas").select(COLUMNAS_REVISION).is("cedula", null).ilike("observaciones", MARCA_NO_VALIDA).order("nombre").limit(500),
+  type Id = { id: string };
+  const sinAsignar = async () => {
+    const referentes = await todosLosReferentes();
+    const id = referentes.find((r) => r.tipo === "lider" && r.nombre === NOMBRE_SIN_LIDER)?.id ?? null;
+    const filas = id ? await porPaginas<{ persona_id: string }>((desde, hasta) =>
+      supabase.from("vinculos").select("persona_id").eq("referente_id", id)
+        .eq("activo", true).order("persona_id").range(desde, hasta),
+    ) : [];
+    return { id, personas: filas.map((v) => ({ id: v.persona_id })) };
+  };
+  const conMarca = (marca: string) => porPaginas<Id>((desde, hasta) =>
+    supabase.from("personas").select("id").is("cedula", null).ilike("observaciones", marca)
+      .order("id").range(desde, hasta),
+  );
+  const [sinLider, invalidas, repetidaExcel, noValidasExcel] = await Promise.all([
+    sinAsignar(),
+    porPaginas<Id>((desde, hasta) =>
+      supabase.from("personas").select("id").not("cedula", "is", null)
+        .filter("cedula", "not.match", "^[0-9]{6,10}$").order("id").range(desde, hasta),
+    ),
+    conMarca(MARCA_REPETIDA),
+    conMarca(MARCA_NO_VALIDA),
   ]);
-  const listas = [sinLider, cedulaInvalida, repetidaExcel, noValidaExcel].map((r) => revisar<Omit<PersonaRevision, "referentes">[]>(r));
-
-  // Líderes actuales de cada persona (para mostrarlos en la fila).
-  const ids = [...new Set(listas.flat().map((p) => p.id))];
-  const porPersona = new Map<string, { id: string; nombre: string }[]>();
-  if (ids.length) {
-    const vinculos = revisar(
-      await supabase
-        .from("vinculos")
-        .select("persona_id,referente:referentes!inner(id,nombre)")
-        .in("persona_id", ids)
-        .eq("activo", true)
-        .overrideTypes<{ persona_id: string; referente: { id: string; nombre: string } }[], { merge: false }>(),
-    );
-    for (const v of vinculos) porPersona.set(v.persona_id, [...(porPersona.get(v.persona_id) ?? []), v.referente]);
-  }
-  const conRefs = (xs: Omit<PersonaRevision, "referentes">[]) => xs.map((p) => ({ ...p, referentes: porPersona.get(p.id) ?? [] }));
   return {
-    sinLiderId,
-    sinLider: conRefs(listas[0]!),
-    // Cédula no válida: la que quedó guardada mal y la que llegó mal en un Excel (quedó vacía, con nota).
-    cedulaInvalida: conRefs([...listas[1]!, ...listas[3]!].sort((x, y) => x.nombre.localeCompare(y.nombre, "es"))),
-    repetidaExcel: conRefs(listas[2]!),
+    sinLiderId: sinLider.id,
+    sinLider: sinLider.personas,
+    cedulaInvalida: [...invalidas, ...noValidasExcel],
+    repetidaExcel,
   };
 });
 
-// ---------------------------------------------------------------------------
-// Mapa: comunas (polígonos) y puestos de votación con su número de personas.
-// ---------------------------------------------------------------------------
-/** Pide todas las filas de a 1.000 (el límite de la API). */
-async function porPaginas<T>(pedir: (desde: number, hasta: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
-  const filas: T[] = [];
-  for (let desde = 0; ; desde += 1000) {
-    const parte = revisar((await pedir(desde, desde + 999)) as { data: T[] | null; error: { message: string } | null });
-    filas.push(...parte);
-    if (parte.length < 1000) return filas;
+export const revision = cache(async (): Promise<Revision> => {
+  const [supabase, indice] = await Promise.all([crearClienteServidor(), pendientesRevision()]);
+  type Fila = Omit<PersonaRevision, "referentes"> & {
+    vinculos: { activo: boolean; referente: { id: string; nombre: string } | null }[];
+  };
+  const ids = [...indice.sinLider, ...indice.cedulaInvalida, ...indice.repetidaExcel].map((p) => p.id);
+  const filas = await porLotes<Fila>(ids, async (lote) =>
+    revisar(await supabase.from("personas").select(`${COLUMNAS_REVISION},vinculos(activo,referente:referentes(id,nombre))`)
+      .in("id", lote).overrideTypes<Fila[], { merge: false }>()),
+  );
+  const porId = new Map<string, PersonaRevision>();
+  for (const { vinculos, ...persona } of filas) {
+    const referentes = vinculos.flatMap((v) => v.activo && v.referente ? [v.referente] : []);
+    porId.set(persona.id, { ...persona, referentes });
   }
-}
+  const grupo = (lista: { id: string }[]) =>
+    lista.map((p) => porId.get(p.id)).filter((p): p is PersonaRevision => !!p)
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es") || a.id.localeCompare(b.id));
+  return {
+    sinLiderId: indice.sinLiderId,
+    sinLider: grupo(indice.sinLider),
+    cedulaInvalida: grupo(indice.cedulaInvalida),
+    repetidaExcel: grupo(indice.repetidaExcel),
+  };
+});
 
+// Mapa: comunas, barrios, puestos y distribución por referente.
 export async function datosMapa(): Promise<{
   puestos: PuestoBD[];
   comunas: ComunaBD[];
@@ -290,15 +282,13 @@ export async function datosMapa(): Promise<{
   referentes: ReferenteMapa[];
 }> {
   const supabase = await crearClienteServidor();
-  const [p, c, b, r, refs] = await Promise.all([
-    supabase.rpc("mapa_puestos"),
+  const [puestos, c, barrios, r, refs] = await Promise.all([
+    porPaginas<PuestoBD>((desde, hasta) => supabase.rpc("mapa_puestos").range(desde, hasta)),
     supabase.from("comunas").select("nombre,geometria,fuente,nota").order("nombre"),
-    supabase.rpc("mapa_barrios"),
+    porPaginas<BarrioBD>((desde, hasta) => supabase.rpc("mapa_barrios").range(desde, hasta)),
     porPaginas<PorReferente>((desde, hasta) => supabase.rpc("mapa_por_referente").range(desde, hasta)),
-    supabase.from("referentes").select("id,nombre,tipo").order("nombre"),
+    todosLosReferentes(),
   ]);
-  const puestos = revisar(p as { data: PuestoBD[] | null; error: { message: string } | null });
-  const barrios = revisar(b as { data: BarrioBD[] | null; error: { message: string } | null });
   const porReferente = r.map((x) => ({
     ...x,
     personas: Number(x.personas),
@@ -306,9 +296,9 @@ export async function datosMapa(): Promise<{
   // Solo los referentes que tienen personas, con su total.
   const total = new Map<string, number>();
   for (const x of porReferente) total.set(x.referente_id, (total.get(x.referente_id) ?? 0) + x.personas);
-  const referentes = revisar(refs as { data: Omit<ReferenteMapa, "personas">[] | null; error: { message: string } | null })
+  const referentes = refs
     .filter((x) => total.has(x.id))
-    .map((x) => ({ ...x, personas: total.get(x.id)! }));
+    .map(({ id, nombre, tipo }) => ({ id, nombre, tipo, personas: total.get(id)! }));
   return {
     puestos: puestos.map((x) => ({ ...x, personas: Number(x.personas) })),
     comunas: revisar(c as { data: ComunaBD[] | null; error: { message: string } | null }),

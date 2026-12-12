@@ -70,7 +70,7 @@ export async function POST(req: Request) {
   } catch {
     return json(400, "Mensaje no válido.");
   }
-  const mensajes = leerMensajes(cuerpo.mensajes);
+  const mensajes = leerMensajes(cuerpo?.mensajes);
   if (!mensajes) return json(400, "Mensaje no válido.");
 
   const ctx: Contexto = { supabase, catalogos, hojas: leerHojas(cuerpo.hojas) };
@@ -79,18 +79,25 @@ export async function POST(req: Request) {
   const cliente = new Anthropic();
   const codificador = new TextEncoder();
 
+  const cancelacion = new AbortController();
+  const signal = AbortSignal.any([req.signal, cancelacion.signal]);
   const flujo = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelacion.abort();
+    },
     async start(control) {
-      // Si el navegador se desconectó, enqueue falla: se ignora.
+      // Si el navegador se desconecta se detiene también la llamada al modelo.
       const enviar = (e: Evento) => {
+        if (signal.aborted) return;
         try {
           control.enqueue(codificador.encode(JSON.stringify(e) + "\n"));
-        } catch {}
+        } catch { cancelacion.abort(); }
       };
       const uso = { entrada: 0, salida: 0, cache_leida: 0, cache_escrita: 0, vueltas: 0 };
 
       try {
         for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
+          if (signal.aborted) return;
           uso.vueltas++;
           const stream = cliente.messages.stream(
             {
@@ -102,7 +109,7 @@ export async function POST(req: Request) {
               tools: HERRAMIENTAS_CON_CACHE,
               messages: mensajes,
             },
-            { signal: req.signal },
+            { signal },
           );
           stream.on("text", (t) => enviar({ tipo: "texto", texto: t }));
           const msj = await stream.finalMessage();
@@ -127,6 +134,7 @@ export async function POST(req: Request) {
           mensajes.push({ role: "assistant", content: msj.content });
           const resultados: Anthropic.ToolResultBlockParam[] = [];
           for (const u of usos) {
+            if (signal.aborted) return;
             enviar({ tipo: "estado", texto: estadoDe(u.name) });
             const s = await ejecutar(ctx, u.name, u.input);
             if (s.evento) enviar(s.evento);
@@ -141,8 +149,8 @@ export async function POST(req: Request) {
           if (vuelta === MAX_VUELTAS - 1) enviar({ tipo: "error", texto: "La consulta necesitó demasiados pasos. Intenta pedirla más sencilla." });
         }
       } catch (e) {
-        if (!req.signal.aborted) {
-          console.error("[asistente]", e instanceof Anthropic.APIError ? `${e.status} ${e.message}` : e);
+        if (!signal.aborted) {
+          console.error("[asistente]", e instanceof Anthropic.APIError ? e.status : "error de consulta");
           enviar({ tipo: "error", texto: mensajeError(e) });
         }
       } finally {

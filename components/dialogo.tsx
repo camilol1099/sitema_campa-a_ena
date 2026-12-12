@@ -31,6 +31,7 @@ export function Dialogo({
   return (
     <dialog
       ref={ref}
+      aria-label={titulo}
       onClose={alCerrar}
       onClick={(e) => {
         if (e.target === ref.current) alCerrar(); // clic fuera del contenido
@@ -40,7 +41,7 @@ export function Dialogo({
       }`}
     >
       {abierto && (
-        <div className="aparecer flex max-h-[85vh] flex-col">
+        <div className="aparecer flex max-h-[85dvh] flex-col">
           <div className="flex items-start justify-between gap-4 px-[22px] pt-5 pb-3">
             <div>
               <h2 className="text-[19px] leading-[26px] font-bold tracking-[-.01em]">{titulo}</h2>

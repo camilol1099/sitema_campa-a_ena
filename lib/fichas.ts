@@ -11,7 +11,7 @@ function datosVotacion(r: ReferenteFicha): [string, string | null][] {
   const verif = r.municipio_verificacion === "Valledupar" ? "Vota en Valledupar" : r.municipio_verificacion;
   return [
     ["Puesto de votación", r.puesto_votacion],
-    ["Mesa", r.mesa === null ? null : String(r.mesa)],
+    ["Mesa", r.mesa?.toString() ?? null],
     ["Verificación", verif ?? "Sin verificar"],
     ["Su coordinador", r.coordinador],
   ];

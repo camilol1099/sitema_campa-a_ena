@@ -1,3 +1,5 @@
+import { filtroPalabras } from "./filtros";
+
 // Lógica del mapa (sin React ni Leaflet, para poder probarla).
 
 export type PuestoBD = {
@@ -188,5 +190,13 @@ export function filtrarPorReferente(barrios: BarrioBD[], puestos: PuestoBD[], fi
       .filter((b) => b.personas > 0)
       .sort((a, b) => b.personas - a.personas || a.nombre.localeCompare(b.nombre)),
     puestos: puestos.map((p) => ({ ...p, personas: porPuesto.get(p.nombre) ?? 0 })),
+  };
+}
+/** La búsqueda no modifica los datos que alimentan las capas y sus totales. */
+export function buscarLugares(barrios: BarrioBD[], puestos: PuestoMapa[], texto: string) {
+  const coincide = filtroPalabras(texto);
+  return {
+    barrios: barrios.filter((b) => coincide(b.nombre, ...b.nombres, b.comuna)),
+    puestos: puestos.filter((p) => coincide(p.nombre, ...p.nombres, p.comuna, p.direccion)),
   };
 }

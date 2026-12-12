@@ -33,3 +33,16 @@ export function filtrarReferentes<
     .filter(coincide)
     .sort((a, b) => b.total_personas - a.total_personas || a.nombre.localeCompare(b.nombre));
 }
+/** Busca cada palabra en los campos visibles, sin depender del orden o los acentos. */
+export function filtroPalabras(texto: string) {
+  const palabras = sinTildes(texto).split(/\s+/).filter(Boolean);
+  return (...campos: (string | null | undefined)[]) => {
+    if (!palabras.length) return true;
+    const cadena = sinTildes(campos.join(" "));
+    return palabras.every((p) => cadena.includes(p));
+  };
+}
+
+export function personasPendientes(datos: { sinLider: { id: string }[]; cedulaInvalida: { id: string }[]; repetidaExcel: { id: string }[] }) {
+  return new Set([...datos.sinLider, ...datos.cedulaInvalida, ...datos.repetidaExcel].map((p) => p.id)).size;
+}

@@ -15,11 +15,13 @@ import {
   type PersonaDePuesto,
 } from "@/app/(privado)/mapa/acciones";
 import { fmt } from "@/lib/formato";
+import { filtroPalabras } from "@/lib/filtros";
 import {
   ESCALA,
   RURAL,
   agruparPuestos,
   barrioUbicado,
+  buscarLugares,
   filtrarPorReferente,
   personasPorComuna,
   ubicado,
@@ -32,7 +34,6 @@ import {
   type ReferenteMapa,
 } from "@/lib/mapa";
 import { useToast } from "../toast";
-import { sinTildes } from "@/lib/filtros";
 import { BarraAvance, Filtros, IconoBuscar, Pildora, Vacio, Vidrio, claseBoton } from "../ui";
 import type { Fondo, Modo, Seleccion, Ubicando } from "./lienzo";
 
@@ -59,6 +60,8 @@ export default function MapaCampana({
   referentes: ReferenteMapa[];
 }) {
   // Filtro por líder: "" = todos. Con un líder, barrios y puestos cuentan solo sus personas.
+  const detalle = useRef<HTMLDivElement>(null);
+  const mapa = useRef<HTMLDivElement>(null);
   const [lider, setLider] = useState("");
   const liderSel = referentes.find((r) => r.id === lider) ?? null;
   const { barrios, puestos: crudos } = useMemo(
@@ -103,14 +106,15 @@ export default function MapaCampana({
     : 0;
   const puestosPendientes = puestos.filter((p) => !ubicado(p));
   const barriosPendientes = barrios.filter((b) => !barrioUbicado(b));
-  const barriosSinConfirmar = barrios.filter((b) => barrioUbicado(b) && !b.confirmada);
-
-  // Buscador de barrios del panel: compara sin tildes ni mayúsculas, también con las formas
-  // en que venía escrito el barrio (variantes unificadas).
   const [busqueda, setBusqueda] = useState("");
-  const texto = sinTildes(busqueda.trim());
-  const coincide = (b: BarrioBD) => !texto || [b.nombre, ...b.nombres].some((n) => sinTildes(n).includes(texto));
-
+  const [centrado, setCentrado] = useState(0);
+  const encontrados = useMemo(() => buscarLugares(barrios, puestos, busqueda), [barrios, puestos, busqueda]);
+  const sinPunto = encontrados.barrios.filter((b) => !barrioUbicado(b));
+  const sinConfirmar = encontrados.barrios.filter((b) => barrioUbicado(b) && !b.confirmada);
+  const sinPuesto = encontrados.puestos.filter((p) => !ubicado(p));
+  const puestosPorConfirmar = encontrados.puestos.filter((p) => ubicado(p) && !p.confirmada);
+  const totalPendientes = barrios.filter((b) => !barrioUbicado(b) || !b.confirmada).length
+    + puestos.filter((p) => !ubicado(p) || !p.confirmada).length;
   const [capas, setCapas] = useState({ comunas: true, barrios: true, puestos: true });
   const [fondo, setFondo] = useState<Fondo>("mapa");
   const [vista, setVista] = useState<Vista>("comunas");
@@ -121,30 +125,73 @@ export default function MapaCampana({
   const barrioSel = seleccion?.tipo === "barrio" ? barrios.find((b) => b.nombre === seleccion.nombre) ?? null : null;
   const comunaSel = seleccion?.tipo === "comuna" ? comunasConCifra.find((c) => c.nombre === seleccion.nombre) ?? null : null;
 
+  useEffect(() => {
+    // En pantallas pequeñas los dos paneles están apilados.
+    if (ubicando && window.matchMedia("(max-width: 1100px)").matches) {
+      mapa.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [ubicando]);
+
   const elegir = (s: Seleccion) => {
     setUbicando(null);
     setSeleccion(s);
+    if (s) {
+      const capa = s.tipo === "puesto" ? "puestos" : s.tipo === "barrio" ? "barrios" : "comunas";
+      setCapas((c) => c[capa] ? c : { ...c, [capa]: true });
+    }
   };
+
+  const cantidad = vista === "barrios" ? encontrados.barrios.length
+    : vista === "puestos" ? encontrados.puestos.length
+    : sinPunto.length + sinConfirmar.length + sinPuesto.length + puestosPorConfirmar.length;
+  const buscar = vista === "barrios" ? "Buscar barrio" : vista === "puestos" ? "Buscar puesto o dirección" : "Buscar barrio o puesto";
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_400px] gap-(--gap) max-[1100px]:grid-cols-1">
-      <Vidrio className="relative h-[calc(100dvh-190px)] min-h-[520px] overflow-hidden rounded-pane max-[1100px]:h-[62dvh] max-[1100px]:min-h-[380px]">
-        <Lienzo
-          fondo={fondo}
-          comunas={comunasConCifra}
-          puestos={puestos}
-          barrios={barrios}
-          capas={capas}
-          modo={modo}
-          calor={calor}
-          enfoque={enfoque}
-          seleccion={seleccion}
-          ubicando={ubicando}
-          alSeleccionar={elegir}
-          alElegirPunto={(punto) => setUbicando((u) => (u ? { ...u, punto } : u))}
-        />
-        <Leyenda criterio={criterio} modo={modo} />
-        <div className="absolute top-3 right-3 z-[500] flex flex-wrap justify-end gap-2">
+      <Vidrio className="relative isolate flex h-[calc(100dvh-190px)] min-h-[520px] min-w-0 flex-col overflow-hidden rounded-pane max-[1100px]:h-[62dvh] max-[1100px]:min-h-[420px]">
+        <div ref={mapa} className="relative min-h-0 flex-1">
+          <Lienzo
+            centrado={centrado}
+            fondo={fondo}
+            comunas={comunasConCifra}
+            puestos={puestos}
+            barrios={barrios}
+            capas={capas}
+            modo={modo}
+            calor={calor}
+            enfoque={enfoque}
+            seleccion={seleccion}
+            ubicando={ubicando}
+            alSeleccionar={elegir}
+            alElegirPunto={(punto) => setUbicando((u) => (u ? { ...u, punto } : u))}
+          />
+          {!ubicando && <div className={seleccion ? "max-[1100px]:hidden" : ""}><Leyenda criterio={criterio} modo={modo} /></div>}
+          {seleccion && (!ubicando || ubicando.punto) && (
+            <button type="button" className="absolute right-3 bottom-8 z-[510] hidden max-w-[55%] cursor-pointer truncate rounded-ctl bg-brand px-3 py-2 text-[13px] font-semibold text-white shadow-md max-[1100px]:block"
+              onClick={() => {
+                detalle.current?.focus({ preventScroll: true });
+                detalle.current?.scrollIntoView({ block: "start" });
+              }}>
+              {ubicando ? "Revisar punto" : "Ver ficha"} ↓
+            </button>
+          )}
+          {ubicando && (
+            <div role="status" className="pointer-events-none absolute top-3 right-3 left-14 z-[500] rounded-ctl bg-ink/90 px-3 py-2 text-[13px] text-white shadow-lg">
+              {ubicando.punto
+                ? "Arrastre el punto para ajustarlo y pulse «Guardar ubicación»."
+                : `Haga clic en el mapa donde queda el ${ubicando.tipo === "barrio" ? "barrio" : "puesto"}.`}
+            </div>
+          )}
+        </div>
+        <div className="order-first flex flex-wrap items-center gap-2 bg-glass p-2">
+          <button type="button" className="mr-auto flex cursor-pointer items-center gap-1.5 rounded-ctl px-2 py-2 text-[13px] font-semibold text-brand hover:bg-white"
+            title="Centrar el mapa" aria-label="Centrar el mapa"
+            onClick={() => setCentrado((n) => n + 1)}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="12" r="2" /><path d="M12 1v4m0 14v4M1 12h4m14 0h4" />
+            </svg>
+            <span className="max-[560px]:hidden">Centrar</span>
+          </button>
           {modo === "calor" && (
             <Botonera
               etiqueta="Calor según"
@@ -175,16 +222,9 @@ export default function MapaCampana({
             ]}
           />
         </div>
-        {ubicando && (
-          <div className="absolute top-14 right-3 left-14 z-[500] rounded-ctl bg-[rgba(16,32,14,.88)] px-4 py-2.5 text-[14px] text-white shadow-lg">
-            {ubicando.punto
-              ? "Puede arrastrar el punto para ajustarlo. Cuando esté bien, toque «Guardar ubicación»."
-              : `Haga clic en el mapa, en el sitio exacto donde queda el ${ubicando.tipo === "barrio" ? "barrio" : "puesto"}.`}
-          </div>
-        )}
       </Vidrio>
 
-      <Vidrio fuerte className="flex max-h-[calc(100dvh-190px)] min-h-0 flex-col gap-3 overflow-hidden rounded-pane p-4 max-[1100px]:max-h-none">
+      <Vidrio fuerte className="flex max-h-[calc(100dvh-190px)] min-h-[520px] min-w-0 flex-col gap-3 overflow-hidden rounded-pane p-4 max-[1100px]:max-h-none">
         <label className="flex flex-col gap-1">
           <span className="text-[12px] font-bold tracking-[.06em] text-muted uppercase">Líder</span>
           <select
@@ -192,6 +232,7 @@ export default function MapaCampana({
             value={lider}
             onChange={(e) => {
               setLider(e.target.value);
+              setBusqueda("");
               elegir(null);
             }}
             className={`h-[42px] cursor-pointer rounded-ctl px-3 text-[14px] text-ink outline-none focus:ring-2 focus:ring-brand-2/55 ${lider ? "bg-brand-2/15 font-semibold" : "bg-neu shadow-neu-in"}`}
@@ -207,7 +248,7 @@ export default function MapaCampana({
         {liderSel && (
           <p className="-mt-1 flex items-center justify-between gap-2 text-[13px] text-muted">
             <span>Solo las {fmt(liderSel.personas)} personas de {liderSel.nombre}.</span>
-            <button type="button" className={claseBoton("sec", "sm")} onClick={() => setLider("")}>
+            <button type="button" className={claseBoton("sec", "sm")} onClick={() => { setLider(""); setBusqueda(""); elegir(null); }}>
               Ver todos
             </button>
           </p>
@@ -219,7 +260,7 @@ export default function MapaCampana({
               ["barrios", "Barrios"],
               ["puestos", "Puestos de votación"],
             ] as const
-          ).map(([k, t]) => (
+          ).filter(([k]) => modo !== "calor" || k === "comunas").map(([k, t]) => (
             <button
               key={k}
               type="button"
@@ -234,7 +275,11 @@ export default function MapaCampana({
           ))}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div ref={detalle} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto pr-1 max-[1100px]:overflow-visible" key={seleccion ? "detalle" : "lista"}>
+          {seleccion && (
+            <button type="button" onClick={() => mapa.current?.scrollIntoView({ block: "start" })}
+              className="mb-2 hidden cursor-pointer text-[13px] font-semibold text-brand max-[1100px]:block">↑ Ver mapa</button>
+          )}
           {puestoSel ? (
             <FichaLugar
               key={`p-${puestoSel.clave}`}
@@ -291,30 +336,34 @@ export default function MapaCampana({
               <Filtros
                 etiqueta="Qué ver en la lista"
                 valor={vista}
-                alCambiar={setVista}
+                alCambiar={(v) => { setVista(v); setBusqueda(""); }}
                 opciones={[
                   ["comunas", "Comunas"],
                   ["barrios", "Barrios"],
                   ["puestos", "Puestos"],
-                  ["pendientes", `Por ubicar (${barriosPendientes.length + puestosPendientes.length})`],
+                  ["pendientes", `Por ubicar o confirmar (${totalPendientes})`],
                 ]}
-                className="mb-3"
+                className="mb-3 grid! grid-cols-2"
               />
-              {(vista === "barrios" || vista === "pendientes") && (
+              {vista !== "comunas" && (
                 <label className="mb-3 flex h-[42px] items-center gap-2 rounded-ctl bg-neu px-3 text-muted shadow-neu-in transition focus-within:ring-2 focus-within:ring-brand-2/55">
                   <IconoBuscar />
                   <input
                     type="search"
                     value={busqueda}
                     onChange={(e) => setBusqueda(e.target.value)}
-                    placeholder="Buscar barrio"
-                    aria-label="Buscar barrio"
+                    placeholder={buscar}
+                    aria-label={buscar}
                     className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
                   />
                 </label>
               )}
-              {(vista === "barrios" || vista === "pendientes") && texto && !barrios.some(coincide) && (
-                <p className="mb-3 text-[13px] text-muted">Ningún barrio con personas se llama así.</p>
+              {vista !== "comunas" && (
+                <p role="status" className="mb-3 text-[13px] text-muted">
+                  {cantidad ? `${fmt(cantidad)} ${cantidad === 1 ? "resultado" : "resultados"}`
+                    : busqueda.trim() ? "No hay coincidencias. Pruebe con otro nombre."
+                    : vista === "pendientes" ? "Todo está en el mapa y confirmado." : "No hay lugares para mostrar."}
+                </p>
               )}
               {vista === "comunas" && (
                 <>
@@ -349,10 +398,10 @@ export default function MapaCampana({
                   />
                 </>
               )}
-              {vista === "barrios" && (
+              {vista === "barrios" && cantidad > 0 && (
                 <Ranking
                   titulo="Barrios con más personas"
-                  filas={barrios.filter(coincide).map((b) => ({
+                  filas={encontrados.barrios.map((b) => ({
                     clave: b.nombre,
                     texto: b.nombre,
                     detalle: lugarDeBarrio(b),
@@ -361,10 +410,10 @@ export default function MapaCampana({
                   }))}
                 />
               )}
-              {vista === "puestos" && (
+              {vista === "puestos" && cantidad > 0 && (
                 <Ranking
                   titulo="Puestos con más personas"
-                  filas={puestos.map((p) => ({
+                  filas={encontrados.puestos.map((p) => ({
                     clave: p.clave,
                     texto: p.nombre,
                     detalle: ubicado(p) ? p.comuna ?? RURAL : "Por ubicar",
@@ -376,18 +425,18 @@ export default function MapaCampana({
               {vista === "pendientes" && (
                 <div className="flex flex-col gap-5">
                   {ASISTENTE_EN_MAPA && <UbicarConAsistente pendientes={barriosPendientes} />}
-                  {barriosSinConfirmar.some(coincide) && (
+                  {sinConfirmar.length > 0 && (
                     <PorConfirmar
-                      total={barriosSinConfirmar.length}
-                      barrios={barriosSinConfirmar.filter(coincide)}
+                      total={sinConfirmar.length}
+                      barrios={sinConfirmar}
                       alElegir={(nombre) => elegir({ tipo: "barrio", nombre })}
                     />
                   )}
-                  {barriosPendientes.some(coincide) && (
+                  {sinPunto.length > 0 && (
                     <Ranking
-                      titulo={`Barrios sin ubicar (${barriosPendientes.length})`}
+                      titulo={`Barrios sin ubicar (${sinPunto.length})`}
                       nota={ASISTENTE_EN_MAPA ? "Tóquelo para ubicarlo usted con un clic, o pídale al asistente." : "Tóquelo y luego haga clic en el mapa donde queda."}
-                      filas={barriosPendientes.filter(coincide).map((b) => ({
+                      filas={sinPunto.map((b) => ({
                         clave: b.nombre,
                         texto: b.nombre,
                         detalle: b.nota?.startsWith("No encontrado") ? "El asistente no lo encontró" : undefined,
@@ -396,11 +445,20 @@ export default function MapaCampana({
                       }))}
                     />
                   )}
-                  {puestosPendientes.length > 0 && (
+                  {puestosPorConfirmar.length > 0 && (
                     <Ranking
-                      titulo={`Puestos sin ubicar (${puestosPendientes.length})`}
+                      titulo={`Puestos por confirmar (${puestosPorConfirmar.length})`}
+                      filas={puestosPorConfirmar.map((p) => ({
+                        clave: p.clave, texto: p.nombre, detalle: p.direccion ?? p.comuna ?? RURAL,
+                        n: p.personas, alElegir: () => elegir({ tipo: "puesto", clave: p.clave }),
+                      }))}
+                    />
+                  )}
+                  {sinPuesto.length > 0 && (
+                    <Ranking
+                      titulo={`Puestos sin ubicar (${sinPuesto.length})`}
                       nota="OpenStreetMap no los tiene. Tóquelo y luego haga clic en el mapa donde queda."
-                      filas={puestosPendientes.map((p) => ({
+                      filas={sinPuesto.map((p) => ({
                         clave: p.clave,
                         texto: p.nombre,
                         n: p.personas,
@@ -410,9 +468,6 @@ export default function MapaCampana({
                         },
                       }))}
                     />
-                  )}
-                  {barriosPendientes.length + puestosPendientes.length + barriosSinConfirmar.length === 0 && (
-                    <Vacio>Todo está en el mapa y confirmado.</Vacio>
                   )}
                 </div>
               )}
@@ -456,7 +511,7 @@ function Botonera<T extends string>({
           type="button"
           aria-pressed={valor === k}
           onClick={() => alCambiar(k)}
-          className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] font-semibold transition ${valor === k ? "bg-brand text-white" : "text-muted hover:text-ink"}`}
+          className={`cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] max-[560px]:px-2 max-[560px]:text-[12px] font-semibold transition ${valor === k ? "bg-brand text-white" : "text-muted hover:text-ink"}`}
         >
           {t}
         </button>
@@ -468,14 +523,14 @@ function Botonera<T extends string>({
 function Leyenda({ criterio, modo }: { criterio: Criterio; modo: Modo }) {
   if (modo === "calor")
     return (
-      <div className="absolute bottom-3 left-3 z-[500] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
+      <div className="pointer-events-none absolute bottom-7 left-3 z-[500] max-w-[calc(100%-24px)] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
         <b className="font-semibold">Dónde hay más personas ({criterio === "viven" ? "dónde viven" : "dónde votan"})</b>
         <div className="my-1 h-2.5 w-48" style={{ background: "linear-gradient(90deg, #48a733, #f2b233, #e8431e)" }} />
         <span className="text-muted">pocas → muchas</span>
       </div>
     );
   return (
-    <div className="absolute bottom-3 left-3 z-[500] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
+    <div className="pointer-events-none absolute bottom-7 left-3 z-[500] max-w-[calc(100%-24px)] rounded-ctl bg-white/90 px-3 py-2 text-[12px] shadow-md">
       <b className="font-semibold">Personas por comuna ({criterio === "viven" ? "dónde viven" : "dónde votan"})</b>
       <div className="my-1 flex">
         {ESCALA.map((c) => (
@@ -486,7 +541,7 @@ function Leyenda({ criterio, modo }: { criterio: Criterio; modo: Modo }) {
         menos → más
         <span className="max-[859px]:hidden">
           {" "}
-          · <span aria-hidden="true">🏠</span> barrio · <span aria-hidden="true">🗳️</span> puesto · punteado = sin confirmar
+          · verde claro = barrio · oscuro = puesto · borde punteado = sin confirmar
         </span>
       </span>
     </div>
@@ -602,7 +657,11 @@ function PorConfirmar({ total, barrios, alElegir }: { total: number; barrios: Ba
           onClick={() =>
             iniciar(async () => {
               setError(null);
-              const r = await confirmarUbicacionBarrios(elegidos);
+              const r = await confirmarUbicacionBarrios(elegidos).catch(() => null);
+              if (!r) {
+                setError("Se perdió la conexión. Recargue el mapa para comprobar las ubicaciones.");
+                return;
+              }
               if (!r.ok) {
                 setError(r.mensaje ?? "No se pudo guardar.");
                 return;
@@ -779,24 +838,30 @@ function FichaLugar({
   const [error, setError] = useState<string | null>(null);
   const [guardando, iniciar] = useTransition();
   const cargarRef = useRef(cargar);
+  const [intento, setIntento] = useState(0);
+  const [falloLista, setFalloLista] = useState(false);
+  const [texto, setTexto] = useState("");
+  const deLugar = personas?.filter((x) => !soloDe || x.referentes.includes(soloDe)) ?? [];
+  const coincide = filtroPalabras(texto);
+  const visibles = deLugar.filter((x) => coincide(x.nombre, x.lider, tipo === "puesto" && x.mesa ? `Mesa ${x.mesa}` : null));
 
   useEffect(() => {
     let vigente = true;
-    cargarRef.current().then((r) => {
+    cargarRef.current().catch(() => null).then((r) => {
       if (!vigente) return;
       if (r) setPersonas(r);
-      else setError("No se pudo cargar la lista.");
+      else setFalloLista(true);
     });
     return () => {
       vigente = false;
     };
-  }, []);
+  }, [intento]);
 
   const verbo = tipo === "barrio" ? (n === 1 ? "persona vive aquí" : "personas viven aquí") : n === 1 ? "persona vota aquí" : "personas votan aquí";
   const correr = (accion: () => Promise<Res>, exito: (r: Res) => string) =>
     iniciar(async () => {
       setError(null);
-      const r = await accion();
+      const r = await accion().catch((): Res => ({ ok: false, mensaje: "No se pudo comprobar el cambio. Recargue el mapa antes de repetirlo." }));
       if (r.ok) avisar(exito(r));
       else setError(r.mensaje ?? "No se pudo guardar.");
     });
@@ -814,7 +879,7 @@ function FichaLugar({
       {nota && !confirmada && <p className="rounded-ctl bg-white/70 px-3 py-2 text-[12.5px] break-words text-muted">{nota}</p>}
 
       {ubicando ? (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             className={claseBoton("pri", "sm")}
@@ -862,15 +927,28 @@ function FichaLugar({
 
       <section>
         <h3 className="text-[12px] font-bold tracking-[.06em] text-muted uppercase">{tipo === "barrio" ? "Quiénes viven aquí" : "Quiénes votan aquí"}</h3>
+        {deLugar.length > 8 && (
+          <div className="my-2">
+            <input type="search" aria-label="Filtrar personas del lugar" placeholder={tipo === "puesto" ? "Nombre, líder o mesa" : "Nombre o líder"}
+              value={texto} onChange={(e) => setTexto(e.target.value)}
+              className="h-[42px] w-full rounded-ctl bg-neu px-3 text-[14px] shadow-neu-in" />
+            <p role="status" className="mt-1 text-[12px] text-muted">{visibles.length} de {deLugar.length} personas</p>
+          </div>
+        )}
         {!personas ? (
-          <p className="py-4 text-[13px] text-muted">{error ? "" : "Cargando…"}</p>
+          <div className="py-4 text-[13px] text-muted" role="status">
+            {falloLista ? <>No se pudo cargar la lista. <button className="cursor-pointer font-semibold text-brand underline" type="button" onClick={() => {
+              setFalloLista(false);
+              setIntento((i) => i + 1);
+            }}>Reintentar</button></> : "Cargando…"}
+          </div>
         ) : (
           <ul className="mt-1 flex flex-col">
-            {personas.filter((x) => !soloDe || x.referentes.includes(soloDe)).map((x) => (
+            {visibles.map((x) => (
               <li key={x.id}>
-                <Link href={x.href} className="flex items-baseline justify-between gap-3 rounded-[10px] px-2 py-1.5 text-[13.5px] hover:bg-white hover:shadow-neu-out-sm">
+                <Link href={x.href} prefetch={false} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-[10px] px-2 py-1.5 text-[13.5px] hover:bg-white hover:shadow-neu-out-sm">
                   <span className="min-w-0 truncate font-medium">{x.nombre}</span>
-                  <span className="flex-none text-[12px] text-faint">
+                  <span className="min-w-0 truncate text-[12px] text-faint">
                     {tipo === "puesto" && x.mesa ? `Mesa ${x.mesa} · ` : ""}
                     {x.lider ?? "Sin líder"}
                   </span>

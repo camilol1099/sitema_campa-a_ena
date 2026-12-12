@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
-import { BarraAvance, Pildora, Vacio, Vidrio } from "@/components/ui";
+import { Avatar, BarraAvance, Pildora, Vacio, Vidrio, claseBoton } from "@/components/ui";
 import { panelBarrios, panelCalidad, panelReferentes, panelTotales } from "@/lib/datos";
 import { EJES, nombreTipo, slugDeTipo } from "@/lib/ejes";
 import { fmt } from "@/lib/formato";
@@ -36,23 +36,30 @@ export default async function PaginaPanel() {
 
   return (
     <main className="px-[18px] pt-[26px] pb-9 max-[859px]:px-2 max-[859px]:pt-[18px]">
-      <div className="mx-1.5 mb-(--gap)">
-        <h1 className="text-[30px] leading-[38px] font-bold tracking-[-.02em] max-[859px]:text-[24px] max-[859px]:leading-8">
-          Panel de avance
-        </h1>
-        <p className="num mt-1.5 text-[15px] leading-[23px] text-muted">
-          <b className="font-semibold text-ink">{fmt(totalPersonas)} personas</b> registradas y {fmt(referentes.length)} referentes.
-        </p>
+      <div className="mx-1.5 mb-(--gap) flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[30px] leading-[38px] font-bold tracking-[-.02em] max-[859px]:text-[24px] max-[859px]:leading-8">
+            Panel de avance
+          </h1>
+          <p className="num mt-1.5 text-[15px] leading-[23px] text-muted">
+            <b className="font-semibold text-ink">{fmt(totalPersonas)} personas</b> registradas y {fmt(referentes.length)} referentes.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/importar" className={claseBoton("sec")}>Importar Excel</Link>
+          <Link href="/revision" className={claseBoton("pri")}>Revisar pendientes <span aria-hidden="true">→</span></Link>
+        </div>
       </div>
 
       {/* 1. Tarjetas por eje (llevan al eje) */}
       <section aria-label="Avance por eje" className="mb-(--gap) grid grid-cols-3 gap-(--gap) max-[859px]:grid-cols-1 max-[859px]:gap-3">
         {totales.map((t) => (
-          <TarjetaEje key={t.tipo} t={t} />
+          <TarjetaEje key={t.tipo} t={t} total={totalPersonas} />
         ))}
       </section>
+      <p className="mx-1.5 -mt-1 mb-4 text-[13px] text-muted">Cada porcentaje se calcula sobre las personas registradas. Una persona puede estar en varios ejes.</p>
 
-      <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] items-start gap-(--gap) max-[1280px]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] items-start gap-(--gap) max-[1000px]:grid-cols-1">
         {/* 2. Mejores referentes */}
         <Caja titulo="Mejores referentes" sub={`Los ${CUANTOS_REFERENTES} que más personas han traído.`}>
           {top.length === 0 ? <Vacio>Todavía no hay referentes.</Vacio> : <FilasReferentes refs={top} max={maxRef} />}
@@ -80,6 +87,7 @@ export default async function PaginaPanel() {
             <Vacio>{totalPersonas === 0 ? "Todavía no hay personas registradas." : "Ninguna persona tiene barrio todavía."}</Vacio>
           ) : (
             <>
+              <Link className="mb-4 inline-flex text-[13px] font-semibold text-brand hover:underline" href="/mapa" prefetch={false}>Abrir mapa <span aria-hidden="true" className="ml-2">→</span></Link>
               <ListaBarrios titulo="Con más personas" barrios={rb.mas} max={maxBarrio} />
               {rb.menos.length > 0 && <ListaBarrios titulo="Con menos personas" barrios={rb.menos} max={maxBarrio} />}
             </>
@@ -111,7 +119,8 @@ export default async function PaginaPanel() {
   );
 }
 
-function TarjetaEje({ t }: { t: PanelTotal }) {
+function TarjetaEje({ t, total }: { t: PanelTotal; total: number }) {
+  const porcentaje = total ? (100 * t.personas) / total : 0;
   const slug = slugDeTipo(t.tipo);
   const eje = EJES[slug];
   return (
@@ -126,8 +135,15 @@ function TarjetaEje({ t }: { t: PanelTotal }) {
           {fmt(t.referentes)} {t.referentes === 1 ? eje.uno : eje.varios}
         </Pildora>
       </div>
-      <div className="num mt-3.5 mb-0.5 text-[40px] leading-[46px] font-extrabold tracking-[-.03em]">{fmt(t.personas)}</div>
-      <div className="text-[13px] text-muted">personas</div>
+      <div className="num mt-3 flex flex-wrap items-baseline gap-x-2">
+        <b className="text-[36px] leading-[44px] font-extrabold tracking-[-.03em] text-brand">{fmt(t.personas)}</b>
+        <span className="text-[13px] text-muted">{t.personas === 1 ? "persona" : "personas"}</span>
+      </div>
+      <BarraAvance pct={porcentaje} className="mt-3" fina />
+      <div className="num mt-2 flex justify-between text-[12px] font-medium text-muted">
+        <span>{total ? `${porcentaje.toLocaleString("es-CO", { maximumFractionDigits: 1 })} % del total` : "Sin registros"}</span>
+        <span className="text-brand">Ver eje <span aria-hidden="true">→</span></span>
+      </div>
     </Vidrio>
   );
 }
@@ -141,9 +157,12 @@ function FilasReferentes({ refs, max }: { refs: PanelReferente[]; max: number })
             href={rutaReferente(r.tipo, r.id)}
             className="grid grid-cols-[minmax(0,1fr)_130px_56px] items-center gap-3.5 rounded-ctl px-3 py-2.5 transition duration-150 hover:bg-white/70 hover:shadow-neu-out-sm max-[859px]:grid-cols-[minmax(0,1fr)_80px_48px]"
           >
-            <span className="min-w-0">
-              <span className="block truncate font-semibold">{r.nombre}</span>
-              <span className="block text-[12px] text-muted">{nombreTipo(r.tipo)}</span>
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="max-[520px]:hidden"><Avatar id={r.id} nombre={r.nombre} /></span>
+              <span className="min-w-0">
+                <span className="block truncate font-semibold" title={r.nombre}>{r.nombre}</span>
+                <span className="block text-[12px] text-muted">{nombreTipo(r.tipo)}</span>
+              </span>
             </span>
             <BarraAvance pct={anchoBarra((r.total_personas / max) * 100)} fina />
             <span className="num text-right font-bold">{fmt(r.total_personas)}</span>

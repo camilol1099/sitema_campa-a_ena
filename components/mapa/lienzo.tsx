@@ -2,7 +2,7 @@
 
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CapaCalor, type PuntoCalor } from "./calor";
 import { barrioUbicado, colorPorCantidad, radioPorCantidad, ubicado, type BarrioBD, type ComunaBD, type PuestoMapa } from "@/lib/mapa";
 
@@ -23,6 +23,7 @@ export type Fondo = "mapa" | "satelite";
 export type Modo = "pines" | "calor";
 
 type Props = {
+  centrado: number;
   /** Fondo del mapa: calles (OpenStreetMap) o satélite (Esri). */
   fondo: Fondo;
   comunas: (ComunaBD & { personas: number })[];
@@ -46,8 +47,9 @@ const VERDE = "#214820";
 
 const escapar = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, calor, enfoque, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
+export default function Lienzo({ centrado, fondo, comunas, puestos, barrios, capas, modo, calor, enfoque, seleccion, ubicando, alSeleccionar, alElegirPunto }: Props) {
   const caja = useRef<HTMLDivElement>(null);
+  const [falloFondo, setFalloFondo] = useState<Fondo | null>(null);
   const mapa = useRef<L.Map | null>(null);
   const capaComunas = useRef<L.LayerGroup | null>(null);
   const fondos = useRef<Record<Fondo, L.Layer> | null>(null);
@@ -90,7 +92,10 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
       if (cb.current.ubicando) cb.current.alElegirPunto([e.latlng.lat, e.latlng.lng]);
     });
     mapa.current = m;
+    const observador = new ResizeObserver(() => m.invalidateSize({ pan: false }));
+    observador.observe(caja.current);
     return () => {
+      observador.disconnect();
       m.remove();
       mapa.current = null;
     };
@@ -103,10 +108,18 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
     if (!m || !f) return;
     const otro: Fondo = fondo === "mapa" ? "satelite" : "mapa";
     m.removeLayer(f[otro]);
-    f[fondo].addTo(m);
+    const activa = f[fondo];
+    const base = (activa instanceof L.LayerGroup ? activa.getLayers()[0] : activa) as L.TileLayer;
+    const comprobar = () => {
+      const cargadas = base.getContainer()?.querySelector(".leaflet-tile-loaded");
+      setFalloFondo(cargadas ? null : fondo);
+    };
+    base.on("load", comprobar);
+    activa.addTo(m);
     // El fondo va debajo de comunas, barrios y puestos.
     (f[fondo] as L.Layer & { bringToBack?: () => void }).bringToBack?.();
     m.getContainer().classList.toggle("mapa-satelite", fondo === "satelite");
+    return () => { base.off("load", comprobar); };
   }, [fondo]);
 
   // Comunas: color según personas.
@@ -160,15 +173,16 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
       const c = L.marker([p.lat!, p.lon!], {
         icon: L.divIcon({
           className: "",
-          html: `<div class="${clases}" style="--t:${t}px"><span>🗳️</span></div>${cifra}`,
+          html: `<div class="${clases}" style="--t:${t}px"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 21h18M5 21V10m5 0v11m4-11v11m5-11v11M2 9h20L12 3z"/></svg></span></div>${cifra}`,
           iconSize: [t, t],
           iconAnchor: [t / 2, Math.round(t * 1.21)],
           tooltipAnchor: [0, -Math.round(t * 1.05)],
         }),
         zIndexOffset: sel ? 1000 : p.personas,
         bubblingMouseEvents: false,
-        title: p.nombre,
+        title: `Puesto · ${p.nombre} · ${p.personas} personas`,
       });
+      c.on("add", () => c.getElement()?.setAttribute("aria-label", c.options.title!));
       c.bindTooltip(`<b>${escapar(p.nombre)}</b><br>${p.personas} ${p.personas === 1 ? "persona" : "personas"}`, { direction: "top" });
       c.on("click", (e: L.LeafletMouseEvent) => {
         // Ubicando otro puesto: el clic encima de este también sirve para poner el punto.
@@ -195,15 +209,16 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
       const c = L.marker([b.lat!, b.lon!], {
         icon: L.divIcon({
           className: "",
-          html: `<div class="${clases}" style="--t:${t}px"><span>🏠</span></div>`,
+          html: `<div class="${clases}" style="--t:${t}px"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="white"><path d="M2 10 12 2l10 8v2h-2v9h-6v-7h-4v7H4v-9H2z"/></svg></span></div>`,
           iconSize: [t, t],
           iconAnchor: [t / 2, Math.round(t * 1.21)],
           tooltipAnchor: [0, -Math.round(t * 1.05)],
         }),
         zIndexOffset: sel ? 1000 : b.personas,
         bubblingMouseEvents: false,
-        title: b.nombre,
+        title: `Barrio · ${b.nombre} · ${b.personas} personas`,
       });
+      c.on("add", () => c.getElement()?.setAttribute("aria-label", c.options.title!));
       c.bindTooltip(`<b>${escapar(b.nombre)}</b><br>${b.personas} ${b.personas === 1 ? "persona vive" : "personas viven"} aquí`, { direction: "top" });
       c.on("click", (e: L.LeafletMouseEvent) => {
         if (cb.current.ubicando) cb.current.alElegirPunto([e.latlng.lat, e.latlng.lng]);
@@ -252,11 +267,11 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
       primerEnfoque.current = false;
       if (!enfoque.clave) return;
     }
-    if (enfoque.puntos.length) m.flyToBounds(L.latLngBounds(enfoque.puntos), { padding: [50, 50], maxZoom: 16, duration: 0.7 });
-    else m.flyTo(CENTRO, 13, { duration: 0.7 });
-    // Solo cuando cambia el líder.
+    if (enfoque.puntos.length) m.flyToBounds(L.latLngBounds(enfoque.puntos), { padding: [50, 50], maxZoom: 16, duration: 0.7, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+    else m.flyTo(CENTRO, 13, { duration: 0.7, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+    // Solo al cambiar de líder o usar el control de centrar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enfoque.clave]);
+  }, [enfoque.clave, centrado]);
 
   // Al seleccionar desde la lista, el mapa se mueve hasta ahí.
   useEffect(() => {
@@ -264,17 +279,32 @@ export default function Lienzo({ fondo, comunas, puestos, barrios, capas, modo, 
     if (!m || !seleccion) return;
     if (seleccion.tipo === "puesto") {
       const p = puestos.find((x) => x.clave === seleccion.clave);
-      if (p && ubicado(p)) m.flyTo([p.lat!, p.lon!], Math.max(m.getZoom(), 15), { duration: 0.6 });
+      if (p && ubicado(p)) m.flyTo([p.lat!, p.lon!], Math.max(m.getZoom(), 15), { duration: 0.6, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
     } else if (seleccion.tipo === "barrio") {
       const b = barrios.find((x) => x.nombre === seleccion.nombre);
-      if (b && barrioUbicado(b)) m.flyTo([b.lat!, b.lon!], Math.max(m.getZoom(), 15), { duration: 0.6 });
+      if (b && barrioUbicado(b)) m.flyTo([b.lat!, b.lon!], Math.max(m.getZoom(), 15), { duration: 0.6, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
     } else {
       const c = comunas.find((x) => x.nombre === seleccion.nombre);
-      if (c) m.flyToBounds(L.geoJSON(c.geometria).getBounds(), { padding: [30, 30], duration: 0.6 });
+      if (c) m.flyToBounds(L.geoJSON(c.geometria).getBounds(), { padding: [30, 30], duration: 0.6, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
     }
     // Solo cuando cambia la selección.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seleccion]);
 
-  return <div ref={caja} className="h-full w-full" role="application" aria-label="Mapa de Valledupar" />;
+  return (
+    <>
+      <div ref={caja} className="h-full w-full" role="application" aria-label="Mapa de Valledupar" />
+      {falloFondo === fondo && !ubicando && (
+        <div role="status" className="absolute top-3 right-3 left-14 z-[500] mx-auto flex max-w-fit flex-wrap items-center justify-center gap-2 rounded-ctl bg-white/95 px-3 py-2 text-[13px] shadow-md">
+          El fondo del mapa no se pudo cargar.
+          <button type="button" className="cursor-pointer font-semibold text-brand underline" onClick={() => {
+            setFalloFondo(null);
+            const capa = fondos.current?.[fondo];
+            if (capa instanceof L.LayerGroup) capa.eachLayer((l) => { if (l instanceof L.TileLayer) l.redraw(); });
+            else if (capa instanceof L.TileLayer) capa.redraw();
+          }}>Reintentar</button>
+        </div>
+      )}
+    </>
+  );
 }

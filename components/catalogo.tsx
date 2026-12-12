@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   CATALOGOS,
   CATALOGOS_VACIOS,
@@ -77,14 +77,25 @@ export function ListaCatalogo({
     setAbierto(false);
   }
 
+  useEffect(() => {
+    if (!abierto || !total) return;
+    const opcion = document.getElementById(`${base}-op-${activo}`);
+    const panel = opcion?.parentElement;
+    if (!opcion || !panel) return;
+    if (opcion.offsetTop < panel.scrollTop) panel.scrollTop = opcion.offsetTop;
+    else if (opcion.offsetTop + opcion.offsetHeight > panel.scrollTop + panel.clientHeight) {
+      panel.scrollTop = opcion.offsetTop + opcion.offsetHeight - panel.clientHeight;
+    }
+  }, [abierto, activo, base, total]);
+
   function alTeclear(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown") {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      if (!total) return;
+      const abajo = e.key === "ArrowDown";
       setAbierto(true);
-      setActivo((a) => Math.min(a + 1, total - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActivo((a) => Math.max(a - 1, 0));
+      setActivo((a) => abierto ? Math.max(0, Math.min(a + (abajo ? 1 : -1), total - 1)) : abajo ? 0 : total - 1);
     } else if (e.key === "Enter" && abierto && total > 0) {
       e.preventDefault();
       if (activo < opciones.length) elegir(opciones[activo]!);
@@ -112,8 +123,8 @@ export function ListaCatalogo({
         name={cat}
         value={texto}
         role="combobox"
-        aria-expanded={abierto}
-        aria-controls={idLista}
+        aria-expanded={abierto && total > 0}
+        aria-controls={abierto && total ? idLista : undefined}
         aria-autocomplete="list"
         aria-activedescendant={abierto && total > 0 ? `${base}-op-${activo}` : undefined}
         aria-invalid={marcarInvalido || undefined}
@@ -125,7 +136,7 @@ export function ListaCatalogo({
           setAbierto(true);
           setActivo(0);
         }}
-        onClick={() => setAbierto(true)}
+        onClick={() => { setActivo(0); setAbierto(true); }}
         onKeyDown={alTeclear}
         className={
           "h-[42px] w-full rounded-ctl bg-neu px-3.5 pr-9 text-[14px] text-ink shadow-neu-in outline-none transition " +
@@ -171,7 +182,7 @@ export function ListaCatalogo({
           id={idLista}
           role="listbox"
           aria-label={`Lista de ${uno}s`}
-          className="absolute inset-x-0 top-[46px] z-30 max-h-[240px] overflow-auto rounded-ctl border border-glass-line bg-white p-1 shadow-vidrio"
+          className="absolute inset-x-0 top-[46px] z-30 max-h-[min(240px,34dvh)] overflow-auto overscroll-contain rounded-ctl border border-glass-line bg-white p-1 shadow-vidrio"
         >
           {opciones.map((op, i) => (
             <li

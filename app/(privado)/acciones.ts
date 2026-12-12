@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { porLotes, porPaginas } from "@/lib/paginacion";
 import { CATALOGOS } from "@/lib/catalogos";
 import { catalogos } from "@/lib/datos";
 import { crearClienteServidor } from "@/lib/supabase/server";
@@ -395,20 +396,25 @@ export async function personasQueQuedanSinReferente(id: string): Promise<{ total
 }
 
 async function personasDeReferente(supabase: Supabase, id: string) {
-  const { data: suyos, error } = await supabase.from("vinculos").select("persona_id").eq("referente_id", id).eq("activo", true);
-  if (error) return { total: null, solas: [] as string[] };
-  const ids = [...new Set(suyos.map((v) => v.persona_id as string))];
-  const conOtro = new Set<string>();
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await supabase
-      .from("vinculos")
-      .select("persona_id")
-      .in("persona_id", ids.slice(i, i + 200))
-      .neq("referente_id", id)
-      .eq("activo", true);
-    for (const v of data ?? []) conOtro.add(v.persona_id as string);
+  // Si falla cualquier página, no se permite borrar con un conteo incompleto.
+  try {
+    type Vinculo = { persona_id: string };
+    const suyos = await porPaginas<Vinculo>((desde, hasta) =>
+      supabase.from("vinculos").select("persona_id").eq("referente_id", id).eq("activo", true)
+        .order("id").range(desde, hasta),
+    );
+    const ids = [...new Set(suyos.map((v) => v.persona_id))];
+    const otros = await porLotes(ids, (lote) =>
+      porPaginas<Vinculo>((desde, hasta) =>
+        supabase.from("vinculos").select("persona_id").in("persona_id", lote).neq("referente_id", id)
+          .eq("activo", true).order("id").range(desde, hasta),
+      ),
+    );
+    const conOtro = new Set(otros.map((v) => v.persona_id));
+    return { total: ids, solas: ids.filter((p) => !conOtro.has(p)) };
+  } catch {
+    return { total: null, solas: [] as string[] };
   }
-  return { total: ids, solas: ids.filter((p) => !conOtro.has(p)) };
 }
 
 // Borra un referente (líder, empresario o aliado). Sus personas NO se borran:

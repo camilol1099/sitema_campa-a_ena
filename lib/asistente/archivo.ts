@@ -4,8 +4,7 @@ import { textoCelda } from "../importacion";
 
 // Lectura del Excel o CSV EN EL NAVEGADOR (SheetJS). El archivo no se sube ni
 // se guarda: sus filas quedan solo en memoria mientras el panel está abierto.
-// Al asistente solo le llega el resumen (hojas, encabezados, 5 filas de ejemplo
-// y el número de filas).
+// El primer resumen solo incluye hojas, encabezados y cantidades.
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_FILAS = 5000;
@@ -30,21 +29,24 @@ function filaDeEncabezados(aoa: unknown[][]): number {
 }
 
 function nombresUnicos(fila: unknown[]): string[] {
-  const vistos = new Map<string, number>();
+  const vistos = new Set<string>();
   return fila.map((c, i) => {
     const base = textoCelda(c) || `Columna ${i + 1}`;
-    const n = (vistos.get(base) ?? 0) + 1;
-    vistos.set(base, n);
-    return n > 1 ? `${base} (${n})` : base;
+    let nombre = base;
+    for (let n = 2; vistos.has(nombre); n++) nombre = `${base} (${n})`;
+    vistos.add(nombre);
+    return nombre;
   });
 }
 
 export async function leerArchivo(archivo: File): Promise<Libro> {
+  if (!/\.(xlsx?|csv)$/i.test(archivo.name)) throw new Error("Seleccione un archivo .xlsx, .xls o .csv.");
+  if (!archivo.size) throw new Error("El archivo está vacío.");
   if (archivo.size > MAX_BYTES) throw new Error("El archivo es muy grande (máximo 10 MB).");
   const XLSX = await import("xlsx");
   const esCsv = /\.csv$/i.test(archivo.name);
   const wb = esCsv
-    ? XLSX.read(await archivo.text(), { type: "string", raw: false })
+    ? XLSX.read(await archivo.text(), { type: "string", raw: true })
     : XLSX.read(await archivo.arrayBuffer(), { type: "array", cellDates: true });
 
   const hojas: Hoja[] = [];
@@ -68,10 +70,6 @@ export async function leerArchivo(archivo: File): Promise<Libro> {
 
 /** Resumen para el asistente: nunca el archivo completo. */
 export function resumenArchivo(libro: Libro): string {
-  const corto = (v: unknown) => {
-    const t = textoCelda(v);
-    return t.length > 60 ? t.slice(0, 60) + "…" : t;
-  };
   const partes = [`[Archivo adjunto: "${libro.nombre}". Solo ves este resumen; el archivo completo queda en el navegador.]`];
   for (const h of libro.hojas.slice(0, 10)) {
     const conDatos = h.filas.filter((f) => Object.values(f).some((v) => textoCelda(v) !== ""));
@@ -80,11 +78,11 @@ export function resumenArchivo(libro: Libro): string {
       partes.push(`Hoja "${h.nombre}": formato de campaña reconocido (${conDatos.length} filas de datos). Para importarla usa filtrar_importacion; no hace falta mapear.`);
       continue;
     }
-    partes.push(
-      `Hoja "${h.nombre}": ${conDatos.length} filas de datos. Encabezados (fila ${h.filaEncabezado}): ${h.encabezados.map((e) => `"${e}"`).join(", ")}.`,
-      "Ejemplo:",
-      ...conDatos.slice(0, 5).map((f) => JSON.stringify(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, corto(v)])))),
-    );
+    const cabecera = JSON.stringify(h.encabezados);
+    const linea = `Hoja "${h.nombre}": ${conDatos.length} filas de datos. Encabezados (fila ${h.filaEncabezado}): ${cabecera}.`;
+    // Se reserva espacio para los 4.000 caracteres de la pregunta y las demás hojas.
+    partes.push(partes.join("\n").length + linea.length < 14000
+      ? linea : `Hoja "${h.nombre}": demasiadas columnas para resumir. Sugiera Importar Excel manualmente.`);
   }
   if (libro.hojas.length > 10) partes.push(`(Hay ${libro.hojas.length - 10} hojas más.)`);
   return partes.join("\n");

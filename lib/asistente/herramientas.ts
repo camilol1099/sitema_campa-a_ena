@@ -16,6 +16,7 @@ import {
   type Mapeo,
   type TipoImportacion,
 } from "../importacion";
+import { porPaginas } from "../paginacion";
 import type { crearClienteServidor } from "../supabase/server";
 import type { Borrador, Evento } from "./tipos";
 import { MAX_RESULTADOS } from "./config";
@@ -121,6 +122,7 @@ export const HERRAMIENTAS: Anthropic.Tool[] = [
       type: "object",
       properties: {
         problema: { type: "string", enum: [...PROBLEMAS_POR_REFERENTE] },
+        desde: { type: "integer", description: "Para ver más, use el valor de siguiente de la consulta anterior." },
         tipo: { type: "string", enum: [...TIPOS_REF], description: "Opcional: solo un eje" },
       },
       required: ["problema"],
@@ -408,16 +410,17 @@ async function verReferente(ctx: Contexto, input: Record<string, unknown>): Prom
   const r = await resolverReferente(ctx.supabase, v);
   if (!r.ref) return { resultado: { error: r.error, opciones: r.opciones }, error: true };
 
-  const [ficha, personas] = await Promise.all([
+  const [ficha, lista] = await Promise.all([
     ctx.supabase
       .from("referentes")
       .select("id,tipo,nombre,barrio,municipio,puesto_votacion,mesa,municipio_verificacion,coordinador,empresa,zona_influencia")
       .eq("id", r.ref.id)
       .single(),
-    ctx.supabase.rpc("personas_de_referente", { p_referente: r.ref.id }),
+    porPaginas<{ id: string } & Record<string, unknown>>((desde, hasta) =>
+      ctx.supabase.rpc("personas_de_referente", { p_referente: r.ref!.id }).order("nombre").order("id").range(desde, hasta),
+    ),
   ]);
-  if (ficha.error || personas.error) return fallo("No se pudo consultar.");
-  const lista = (personas.data ?? []) as ({ id: string } & Record<string, unknown>)[];
+  if (ficha.error) return fallo("No se pudo consultar.");
   const p = pagina(lista, Number(input.desde ?? 0), MAX_RESULTADOS);
   let filas: Record<string, unknown>[] = p.filas;
   if (input.con_contacto === true) {
@@ -436,16 +439,21 @@ async function verReferente(ctx: Contexto, input: Record<string, unknown>): Prom
 }
 
 async function resumenPanel(ctx: Contexto): Promise<Salida> {
-  const [totales, calidad, refs, barrios] = await Promise.all([
+  const [totales, calidad, refs, barrios, personas] = await Promise.all([
     ctx.supabase.from("panel_totales").select("tipo,referentes,personas"),
     ctx.supabase.from("panel_calidad").select("*").single(),
-    ctx.supabase.from("panel_referentes").select("nombre,tipo,total_personas").order("total_personas", { ascending: false }).limit(1000),
+    porPaginas<{ nombre: string; tipo: string; total_personas: number }>((desde, hasta) =>
+      ctx.supabase.from("panel_referentes").select("nombre,tipo,total_personas")
+        .order("total_personas", { ascending: false }).order("id").range(desde, hasta),
+    ),
     ctx.supabase.from("panel_barrios").select("barrio,personas").order("personas", { ascending: false }).limit(15),
+    ctx.supabase.from("personas").select("id", { count: "exact", head: true }),
   ]);
-  if (totales.error || calidad.error || refs.error || barrios.error) return fallo("No se pudo consultar el panel.");
-  const lista = refs.data ?? [];
+  if (totales.error || calidad.error || barrios.error) return fallo("No se pudo consultar el panel.");
+  const lista = refs;
   return {
     resultado: {
+      personas_unicas_registradas: personas.error ? null : personas.count,
       por_eje: (totales.data ?? []).map((t) => ({ eje: EJES[t.tipo === "lider" ? "lideres" : t.tipo === "empresario" ? "empresarios" : "aliados"].titulo, referentes: t.referentes, personas: t.personas })),
       calidad_de_datos: calidad.data,
       referentes_con_mas_personas: lista.slice(0, 15),
@@ -492,14 +500,12 @@ async function listaReferentes(ctx: Contexto, input: Record<string, unknown>): P
   const tipo = (cadena(input.tipo, 20) ?? "lider") as TipoReferente;
   if (!(TIPOS_REF as readonly string[]).includes(tipo)) return fallo("Tipo no válido.");
   const orden = (["mas", "menos", "nombre"].includes(String(input.orden)) ? input.orden : "mas") as Orden;
-  const { data, error } = await ctx.supabase
-    .from("referentes_resumen")
-    .select("id,nombre,tipo,total_personas")
-    .eq("tipo", tipo)
-    .limit(5000);
-  if (error) return fallo("No se pudo consultar.");
+  const data = await porPaginas<{ id: string; nombre: string; total_personas: number }>((desde, hasta) =>
+    ctx.supabase.from("referentes_resumen").select("id,nombre,tipo,total_personas").eq("tipo", tipo)
+      .order("id").range(desde, hasta),
+  );
   const lista = ordenarReferentes(
-    (data ?? []).map((r) => ({ id: r.id as string, nombre: r.nombre as string, personas: Number(r.total_personas) })),
+    data.map((r) => ({ id: r.id, nombre: r.nombre, personas: Number(r.total_personas) })),
     orden,
   );
   const p = pagina(lista, Number(input.desde ?? 0), MAX_RESULTADOS);
@@ -507,7 +513,7 @@ async function listaReferentes(ctx: Contexto, input: Record<string, unknown>): P
     resultado: {
       eje: nombreTipo(tipo),
       total_referentes: p.total,
-      personas_en_total: lista.reduce((s, r) => s + r.personas, 0),
+      vinculos_en_total: lista.reduce((s, r) => s + r.personas, 0),
       desde: p.desde,
       referentes: p.filas,
       siguiente: p.siguiente,
@@ -526,27 +532,25 @@ async function problemasPorReferente(ctx: Contexto, input: Record<string, unknow
 
   // Vínculos activos cuya persona tiene vacío ese campo (filtro sobre la tabla unida), por páginas.
   type Fila = { persona_id: string; referente: { id: string; nombre: string; tipo: TipoReferente } };
-  const filas: Fila[] = [];
-  for (let desde = 0; desde < 20000; desde += 1000) {
+  const filas = await porPaginas<Fila>((desde, hasta) => {
     let q = ctx.supabase
       .from("vinculos")
       .select("id,persona_id,referente:referentes!inner(id,nombre,tipo),persona:personas!inner(id)")
       .eq("activo", true)
       .is(`persona.${columna}`, null);
     if (tipo) q = q.eq("referente.tipo", tipo);
-    const { data, error } = await q.order("id").range(desde, desde + 999).overrideTypes<Fila[], { merge: false }>();
-    if (error) return fallo("No se pudo consultar.");
-    filas.push(...(data ?? []));
-    if (!data || data.length < 1000) break;
-  }
+    return q.order("id").range(desde, hasta);
+  });
   const { referentes, personas } = contarPorReferente(filas);
+  const p = pagina(referentes, Number(input.desde ?? 0), MAX_RESULTADOS);
   return {
     resultado: {
       problema,
       personas_afectadas_con_referente: personas,
       referentes_con_el_problema: referentes.length,
-      por_referente: referentes.slice(0, MAX_RESULTADOS).map((r) => ({ id: r.id, nombre: r.nombre, tipo: nombreTipo(r.tipo), personas: r.personas })),
-      ...(referentes.length > MAX_RESULTADOS ? { nota: `Se muestran ${MAX_RESULTADOS} de ${referentes.length} referentes.` } : {}),
+      por_referente: p.filas.map((r) => ({ id: r.id, nombre: r.nombre, tipo: nombreTipo(r.tipo), personas: r.personas })),
+      desde: p.desde,
+      siguiente: p.siguiente,
       aviso: "Las personas sin ningún referente no aparecen aquí (usa personas_con_problemas con sin_lider).",
     },
   };

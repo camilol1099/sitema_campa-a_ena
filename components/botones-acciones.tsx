@@ -56,7 +56,7 @@ export function BotonEditarReferente({ id, tipo }: { id: string; tipo: TipoRefer
     setAbierto(true);
     setError(false);
     iniciar(async () => {
-      const d = await datosReferenteParaEditar(id);
+      const d = await datosReferenteParaEditar(id).catch(() => null);
       if (d) setDatos(d as ReferenteEdicion);
       else setError(true);
     });
@@ -73,7 +73,7 @@ export function BotonEditarReferente({ id, tipo }: { id: string; tipo: TipoRefer
       </button>
       <Dialogo abierto={abierto} alCerrar={cerrar} titulo={`Editar ${EJES[slugDeTipo(tipo)].uno}`} ancho="lg">
         {error ? (
-          <Aviso>No se pudieron cargar los datos. Intenta de nuevo.</Aviso>
+          <Aviso>No se pudieron cargar los datos. <button type="button" onClick={abrir} className="cursor-pointer font-semibold underline">Reintentar</button></Aviso>
         ) : cargando || !datos ? (
           <p className="py-6 text-center text-muted">Cargando...</p>
         ) : (
@@ -166,7 +166,9 @@ function ConfirmarEliminar({
             className="inline-flex h-[42px] cursor-pointer items-center rounded-ctl bg-accent px-4 font-semibold text-white shadow-neu-out-sm transition hover:brightness-95 disabled:opacity-50"
             onClick={() =>
               iniciar(async () => {
-                const r = await alConfirmar();
+                const r = await alConfirmar().catch((): Resultado => ({
+                  ok: false, mensaje: "No se pudo comprobar la eliminación. Verifique el registro antes de repetirla.",
+                }));
                 if (!r.ok) setError(r.mensaje ?? "No se pudo borrar. Intente de nuevo.");
               })
             }
@@ -221,7 +223,7 @@ export function BotonEliminarReferente({ id, nombre, tipo }: { id: string; nombr
   function abrir() {
     setAbierto(true);
     setConteo(null);
-    iniciar(async () => setConteo(await personasQueQuedanSinReferente(id)));
+    iniciar(async () => setConteo(await personasQueQuedanSinReferente(id).catch(() => null)));
   }
 
   return (
@@ -245,8 +247,10 @@ export function BotonEliminarReferente({ id, nombre, tipo }: { id: string; nombr
         }}
       >
         <p>Se borra el {uno} y sus vínculos. <b>Sus personas no se borran.</b></p>
-        {cargando || !conteo ? (
-          <p className="text-muted">Revisando sus personas...</p>
+        {cargando ? (
+          <p className="text-muted" role="status">Revisando sus personas…</p>
+        ) : !conteo ? (
+          <Aviso>No se pudieron comprobar los vínculos. <button type="button" className="cursor-pointer font-semibold underline" onClick={abrir}>Reintentar</button></Aviso>
         ) : conteo.total === 0 ? (
           <p>No tiene personas vinculadas.</p>
         ) : (
@@ -277,7 +281,9 @@ function useVincular(alTerminar: () => void) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     iniciar(async () => {
-      const r = await vincularPersona(fd);
+      const r = await vincularPersona(fd).catch((): Resultado => ({
+        ok: false, mensaje: "No se pudo comprobar el vínculo. Revise la ficha antes de repetirlo.",
+      }));
       setEstado(r);
       if (r.ok) {
         alTerminar();
@@ -316,6 +322,7 @@ export function BotonVincularPersona({
   const [modo, setModo] = useState<"buscar" | "crear">("buscar");
   const [texto, setTexto] = useState("");
   const [resultados, setResultados] = useState<ResultadoBusqueda[] | null>(null);
+  const [fallo, setFallo] = useState<string | null>(null);
   const [elegida, setElegida] = useState<ResultadoBusqueda | null>(null);
   const [susVinculos, setSusVinculos] = useState<{ id: string; nombre: string; tipo: TipoReferente }[] | null>(null);
   const cerrar = () => {
@@ -323,6 +330,7 @@ export function BotonVincularPersona({
     setModo("buscar");
     setTexto("");
     setResultados(null);
+    setFallo(null);
     setElegida(null);
     setSusVinculos(null);
   };
@@ -330,19 +338,24 @@ export function BotonVincularPersona({
 
   // Búsqueda mientras se escribe (por nombre o últimos dígitos de cédula)
   useEffect(() => {
-    if (!abierto || modo !== "buscar") return;
+    if (!abierto || modo !== "buscar" || elegida) return;
     const t = texto.trim();
     if (t.length < 2) return;
-    let vigente = true;
+    const control = new AbortController();
     const h = setTimeout(async () => {
-      const { data } = await crearClienteNavegador().rpc("buscar_personas", { p_texto: t });
-      if (vigente) setResultados((data as ResultadoBusqueda[]) ?? []);
+      const { data, error } = await crearClienteNavegador().rpc("buscar_personas", { p_texto: t }).abortSignal(control.signal);
+      if (control.signal.aborted) return;
+      if (error) setFallo("No se pudo buscar. Revise la conexión antes de crear una persona nueva.");
+      else {
+        setFallo(null);
+        setResultados((data as ResultadoBusqueda[]) ?? []);
+      }
     }, 200);
     return () => {
-      vigente = false;
+      control.abort();
       clearTimeout(h);
     };
-  }, [texto, abierto, modo]);
+  }, [texto, abierto, modo, elegida]);
 
   // Al elegir una persona, se cargan sus referentes para avisar.
   useEffect(() => {
@@ -353,8 +366,9 @@ export function BotonVincularPersona({
       .select("referente:referentes!inner(id,nombre,tipo)")
       .eq("persona_id", elegida.id)
       .eq("activo", true)
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (!vigente) return;
+        if (error) return setFallo("No se pudieron verificar los vínculos. Pulse Cambiar y vuelva a elegir la persona.");
         const filas = (data ?? []) as unknown as { referente: { id: string; nombre: string; tipo: TipoReferente } }[];
         setSusVinculos(filas.map((f) => f.referente));
       });
@@ -403,7 +417,7 @@ export function BotonVincularPersona({
                       {elegida.barrio ? ` · ${elegida.barrio}` : ""}
                     </div>
                   </div>
-                  <button type="button" className={claseBoton("sec", "sm")} onClick={() => { setElegida(null); setSusVinculos(null); }}>
+                  <button type="button" className={claseBoton("sec", "sm")} onClick={() => { setElegida(null); setSusVinculos(null); setFallo(null); }}>
                     Cambiar
                   </button>
                 </div>
@@ -419,13 +433,14 @@ export function BotonVincularPersona({
                   <input
                     autoFocus
                     value={texto}
-                    onChange={(e) => setTexto(e.target.value)}
+                    onChange={(e) => { setTexto(e.target.value); setResultados(null); setFallo(null); }}
                     placeholder="Nombre o cédula"
                     aria-label="Buscar persona"
                     className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
                   />
                 </label>
-                {texto.trim().length >= 2 && resultados && (
+                {texto.trim().length >= 2 && !fallo && !resultados && <p role="status">Buscando…</p>}
+                {texto.trim().length >= 2 && !fallo && resultados && (
                   <ul className="flex max-h-64 flex-col gap-1 overflow-auto">
                     {resultados.map((p) => (
                       <li key={p.id}>
@@ -447,6 +462,7 @@ export function BotonVincularPersona({
                 )}
               </>
             )}
+            {fallo && <Aviso>{fallo}</Aviso>}
             {estado?.mensaje && <Aviso>{estado.mensaje}</Aviso>}
             {elegida && (
               <div className="mt-2 flex justify-end gap-2 border-t border-linea pt-4">

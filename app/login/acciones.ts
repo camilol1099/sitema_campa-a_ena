@@ -30,7 +30,7 @@ export async function iniciarSesion(
     return { error: "No se pudo iniciar sesión. Intente de nuevo." };
   }
 
-  redirect("/");
+  redirect("/panel");
 }
 
 export async function cerrarSesion() {

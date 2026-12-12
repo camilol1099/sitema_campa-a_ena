@@ -61,6 +61,7 @@ export class CapaCalor extends L.Layer {
     const c = this.lienzo;
     if (!map || !c) return;
     const tam = map.getSize();
+    if (tam.x <= 0 || tam.y <= 0) return;
     c.width = tam.x;
     c.height = tam.y;
     L.DomUtil.setPosition(c, map.containerPointToLayerPoint([0, 0]));

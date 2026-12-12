@@ -64,15 +64,18 @@ export default function ImportarExcel({ lideres }: { lideres: { id: string; nomb
   const opcionesLider = useMemo(() => lideres.filter((l) => !esSinLider(l.nombre)), [lideres]);
 
   function elegirHoja(h: Hoja) {
+    setError(null);
+    setLiderFijo("");
     setHojaNombre(h.nombre);
     setColumnas(proponerColumnas(h.encabezados));
     setFuente(null);
   }
 
   async function alElegirArchivo(archivo: File | undefined) {
+    if (!archivo || leyendo) return;
     setError(null);
     setFuente(null);
-    if (!archivo) return;
+    setLibro(null);
     setLeyendo(true);
     try {
       const l = await leerArchivo(archivo);
@@ -88,6 +91,7 @@ export default function ImportarExcel({ lideres }: { lideres: { id: string; nomb
   }
 
   function cambiarColumna(campo: CampoCampana, valor: string) {
+    setError(null);
     setColumnas((c) => {
       const n = { ...c };
       if (valor) n[campo] = valor;
@@ -98,7 +102,7 @@ export default function ImportarExcel({ lideres }: { lideres: { id: string; nomb
   }
 
   function revisar() {
-    if (!hoja || !columnas.nombre) return;
+    if (!hoja || !columnas.nombre || repetidas.size || leyendo) return;
     const filas = filasCampana(hoja.filas, columnas, hoja.filaEncabezado + 1, [], liderFijo || null);
     if (!filas.length) return setError("La hoja no tiene filas con datos.");
     if (filas.length > MAX_FILAS) return setError(`La hoja tiene ${filas.length} filas; el máximo es ${MAX_FILAS}. Divídala en partes.`);
@@ -106,23 +110,28 @@ export default function ImportarExcel({ lideres }: { lideres: { id: string; nomb
     setFuente((x) => ({ clave: (x?.clave ?? 0) + 1, f: { modo: "filas", hoja: hoja.nombre, filas } }));
   }
 
-  const conDatos = hoja ? hoja.filas.filter((f) => Object.values(f).some((v) => textoCelda(v) !== "")).length : 0;
+  const conDatos = useMemo(() => hoja ? hoja.filas.filter((f) => Object.values(f).some((v) => textoCelda(v) !== "")).length : 0, [hoja]);
+  const seleccionadas = Object.values(columnas);
+  const repetidas = new Set(seleccionadas.filter((valor, i) => valor && seleccionadas.indexOf(valor) !== i));
 
   return (
     <div className="grid gap-(--gap)">
       <Vidrio fuerte className="rounded-card p-5 max-[859px]:p-4">
         <h2 className="text-[17px] font-semibold">1. Elija el archivo</h2>
         <p className="mt-1 text-[13.5px] leading-[20px] text-muted">
-          Excel (.xlsx) o CSV, de cualquier plantilla. El archivo se lee en este computador; no se sube ni se guarda.
+          Excel (.xlsx o .xls) o CSV de hasta 10 MB. El archivo se lee en su equipo. Al solicitar la vista previa se envían las filas seleccionadas para validarlas.
         </p>
         <input
           type="file"
           accept=".xlsx,.xls,.csv"
+          disabled={leyendo}
           aria-label="Archivo de Excel"
           className="mt-3 block w-full text-[14px] file:mr-3 file:cursor-pointer file:rounded-[12px] file:border-0 file:bg-neu file:px-4 file:py-2 file:font-semibold file:text-ink file:shadow-neu-out"
+          onClick={(e) => { e.currentTarget.value = ""; }}
           onChange={(e) => void alElegirArchivo(e.target.files?.[0])}
         />
-        {leyendo && <p className="mt-2 text-[13px] text-muted">Leyendo el archivo…</p>}
+        {libro && <p className="mt-3 break-words text-[13px] font-semibold text-brand" role="status">Archivo en uso · {libro.nombre}</p>}
+        {leyendo && <p role="status" className="mt-2 text-[13px] text-muted">Leyendo el archivo…</p>}
         {libro && libro.hojas.length > 1 && (
           <div className="mt-3 max-w-[420px]">
             <Campo etiqueta="Hoja">
@@ -147,8 +156,8 @@ export default function ImportarExcel({ lideres }: { lideres: { id: string; nomb
           </p>
           <div className="mt-4 grid grid-cols-1 gap-x-5 gap-y-3.5 sm:grid-cols-2">
             {CAMPOS.map(({ campo, etiqueta, ayuda }) => (
-              <Campo key={campo} etiqueta={etiqueta} ayuda={ejemplos(hoja, columnas[campo]) || ayuda}>
-                <Seleccion aria-label={etiqueta} value={columnas[campo] ?? NINGUNA} onChange={(e) => cambiarColumna(campo, e.target.value)}>
+              <Campo key={campo} etiqueta={etiqueta} error={repetidas.has(columnas[campo] ?? "") ? "Esta columna también está asignada a otro dato." : undefined} ayuda={ejemplos(hoja, columnas[campo]) || ayuda}>
+                <Seleccion invalido={repetidas.has(columnas[campo] ?? "")} aria-label={etiqueta} value={columnas[campo] ?? NINGUNA} onChange={(e) => cambiarColumna(campo, e.target.value)}>
                   <option value={NINGUNA}>— No está en el archivo —</option>
                   {hoja.encabezados.map((e) => (
                     <option key={e} value={e}>
@@ -192,8 +201,12 @@ export default function ImportarExcel({ lideres }: { lideres: { id: string; nomb
               <Aviso tono="nota">Elija la columna del nombre para poder seguir.</Aviso>
             </div>
           )}
-          <div className="mt-5 flex justify-end">
-            <Boton variante="pri" onClick={revisar} disabled={!columnas.nombre}>
+          {repetidas.size > 0 && (
+            <div className="mt-4"><Aviso>Revise las columnas repetidas y elija una distinta para cada dato.</Aviso></div>
+          )}
+          <div className="mt-5 flex flex-wrap justify-between gap-3">
+            <Boton onClick={() => { setColumnas(proponerColumnas(hoja.encabezados)); setError(null); setFuente(null); }}>Restaurar columnas sugeridas</Boton>
+            <Boton variante="pri" onClick={revisar} disabled={!columnas.nombre || repetidas.size > 0 || leyendo}>
               Ver la vista previa
             </Boton>
           </div>

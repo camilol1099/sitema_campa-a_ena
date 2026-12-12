@@ -25,7 +25,7 @@
   --neu-out: 5px 5px 12px rgba(33, 72, 32, 0.13), -5px -5px 12px rgba(255, 255, 255, 0.9);
   --neu-out-sm: 3px 3px 7px rgba(33, 72, 32, 0.12), -3px -3px 7px rgba(255, 255, 255, 0.9);
   --neu-in: inset 3px 3px 7px rgba(33, 72, 32, 0.13), inset -3px -3px 7px rgba(255, 255, 255, 0.95);
-  --grad: linear-gradient(135deg, #4fb437 0%, #2f7a26 45%, #214820 100%);
+  --grad: linear-gradient(135deg, #367f2a 0%, #286922 48%, #214820 100%);
   --warn-bg: #fde4d9;
   --warn-ink: #9a3412;
   --note-bg: #fff1bf;
@@ -148,7 +148,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 :focus-visible {
-  outline: 2px solid var(--brand-2);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 .num {
@@ -316,10 +316,10 @@ body {
 .pin-barrio span { transform: rotate(45deg); font-size: calc(var(--t) * .5); line-height: 1; }
 .pin-barrio:hover { transform: rotate(-45deg) scale(1.12); }
 .pin-barrio.pin-puesto { background: #214820; }
-.pin-puesto span { background: #fff; border-radius: 50%; padding: calc(var(--t) * .06); font-size: calc(var(--t) * .42); }
+.pin-puesto span { color: var(--brand); background: #fff; border-radius: 50%; padding: calc(var(--t) * .06); font-size: calc(var(--t) * .42); }
 .pin-cifra {
   position: absolute; top: -6px; right: -12px; min-width: 20px; padding: 0 5px; border-radius: 10px;
-  background: #fff; color: #214820; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+  background: #fff; color: #214820; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center;
   box-shadow: 0 1px 4px rgba(0, 0, 0, .35); pointer-events: none;
 }
 .pin-barrio.pin-sin-confirmar { border-style: dashed; }
@@ -331,3 +331,32 @@ body {
 
 /* Sobre el satélite, las etiquetas de comunas van en blanco con sombra oscura. */
 .mapa-satelite .leaflet-tooltip.etiqueta-comuna { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
+/* La navegación ocupa su propia fila cuando el buscador se quedaría sin espacio. */
+html { scroll-padding-top: 90px; }
+html:has(dialog[open]) { overflow: hidden; }
+.secciones-app { scrollbar-width: thin; scrollbar-color: #a4bba0 transparent; }
+@media (min-width: 860px) and (max-width: 1439px) {
+  .cabecera-app { flex-wrap: wrap; height: auto; gap: 10px 16px; padding: 10px 14px; }
+  .cabecera-app .secciones-app { order: 5; width: 100%; justify-content: space-evenly; }
+  html { scroll-padding-top: 150px; }
+}
+@media (max-width: 859px) {
+  html { scroll-padding-top: 194px; }
+  .cabecera-app .secciones-app { scrollbar-width: none; }
+  .panel-ficha h2 { overflow-wrap: anywhere; }
+  .cabecera-app .secciones-app a { padding-inline: 10px; }
+  input:not([type=checkbox], [type=radio]), select, textarea { font-size: 16px; }
+}
+@media (min-width: 1440px) and (max-width: 1600px) {
+  .cabecera-app .secciones-app a { padding-inline: 8px; }
+}
+@media (max-height: 550px) {
+  .franja-barra { position: relative; }
+  html { scroll-padding-top: 12px; }
+}
+@media (pointer: coarse) {
+  button, .secciones-app a { min-height: 42px; }
+}
+:where(button, a, input, select, textarea):focus-visible { scroll-margin-block: 6px; }
+form:has(#contrasena) :focus-visible { outline-color: white; }
+:where(input, textarea, select)[aria-invalid=true] { scroll-margin-block: 2rem; }

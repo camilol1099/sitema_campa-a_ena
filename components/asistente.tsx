@@ -12,9 +12,11 @@ import {
   type Vista,
 } from "@/app/(privado)/importacion";
 import { encabezadosPorHoja, leerArchivo, MAX_FILAS, resumenArchivo, type Libro } from "@/lib/asistente/archivo";
-import type { Borrador, Evento, MensajeChat } from "@/lib/asistente/tipos";
+import { leerEventos } from "@/lib/asistente/flujo";
+import type { Borrador, MensajeChat } from "@/lib/asistente/tipos";
 import { SUFIJO_NUEVO } from "@/lib/catalogos";
 import { nombreTipo } from "@/lib/ejes";
+import { filtroPalabras } from "@/lib/filtros";
 import {
   detectarFormatoCampana,
   filasCampana,
@@ -216,7 +218,7 @@ function FilaBot({ children, sinIcono = false }: { children: ReactNode; sinIcono
           <IconoChispa tam={15} conBrillo={false} />
         </span>
       )}
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0 wrap-anywhere">{children}</div>
     </div>
   );
 }
@@ -250,7 +252,7 @@ function Tarjeta({ titulo, etiqueta, children, apagada = false }: { titulo: stri
   );
 }
 
-const Acciones = ({ children }: { children: ReactNode }) => <div className="flex justify-end gap-2 px-3.5 pt-3 pb-3.5">{children}</div>;
+const Acciones = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap justify-end gap-2 px-3.5 pt-3 pb-3.5">{children}</div>;
 
 function AvisoError({ children }: { children: ReactNode }) {
   return (
@@ -320,7 +322,9 @@ function TarjetaBorrador({ borrador, alTerminar }: { borrador: Borrador; alTermi
 
   async function confirmar() {
     setEstado("guardando");
-    const r = await guardarBorrador(borrador);
+    const r = await guardarBorrador(borrador).catch((): Resultado => ({
+      ok: false, mensaje: "Se perdió la conexión. Verifique el registro antes de volver a confirmar.",
+    }));
     setResultado(r);
     if (r.ok) {
       setEstado("guardado");
@@ -406,15 +410,31 @@ const COLOR_TONO: Record<TonoSeccion, string> = {
 };
 
 function SeccionFilas({ titulo, filas, tono, abierta }: { titulo: string; filas: FilaPlan[]; tono: TonoSeccion; abierta?: boolean }) {
+  const [texto, setTexto] = useState("");
+  const [limite, setLimite] = useState(100);
   if (!filas.length) return null;
+  const coincide = filtroPalabras(texto);
+  const buscar = filas.length > 10;
+  const visibles = buscar && texto.trim() ? filas.filter((f) =>
+    coincide(f.nombre, f.detalle, String(f.fila ?? ""))) : filas;
   return (
     <details className="mx-3.5 mt-2.5" open={abierta}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-semibold text-brand [&::-webkit-details-marker]:hidden">
         {titulo} <span className="num font-normal text-muted">({filas.length})</span> ▾
       </summary>
+      {buscar && (
+        <div className="mt-2">
+          <input type="search" value={texto} placeholder="Fila, nombre o detalle"
+            aria-label={`Buscar en ${titulo}`} onChange={(e) => { setTexto(e.target.value); setLimite(100); }}
+            className="h-10 w-full rounded-ctl bg-neu px-3 text-[13px] shadow-neu-in" />
+          <p role="status" className="mt-1 text-[12px] text-muted">
+            {visibles.length} de {filas.length} filas. La búsqueda no cambia lo que se importa.
+          </p>
+        </div>
+      )}
       <div className="mt-2 max-h-64 overflow-auto">
         <table className="w-full border-collapse text-[12.5px]">
-          <thead>
+          <thead className="sticky top-0 bg-white">
             <tr className="text-left text-muted">
               <th className="border-b border-linea px-2 py-1.5 font-semibold">Fila</th>
               <th className="border-b border-linea px-2 py-1.5 font-semibold">Nombre</th>
@@ -422,7 +442,7 @@ function SeccionFilas({ titulo, filas, tono, abierta }: { titulo: string; filas:
             </tr>
           </thead>
           <tbody>
-            {filas.slice(0, 500).map((f, i) => (
+            {visibles.slice(0, limite).map((f, i) => (
               <tr key={`${f.fila}-${i}`} className="align-top">
                 <td className="num border-b border-linea px-2 py-[7px]">{f.fila ?? "—"}</td>
                 <td className="border-b border-linea px-2 py-[7px]">{f.nombre}</td>
@@ -433,7 +453,11 @@ function SeccionFilas({ titulo, filas, tono, abierta }: { titulo: string; filas:
             ))}
           </tbody>
         </table>
-        {filas.length > 500 && <p className="mt-1 text-[12px] text-muted">Se muestran 500 de {filas.length}.</p>}
+        {visibles.length > limite && (
+          <button type="button" className={`${btnSec} my-2`} onClick={() => setLimite((n) => n + 100)}>
+            Mostrar {Math.min(100, visibles.length - limite)} más
+          </button>
+        )}
       </div>
     </details>
   );
@@ -533,7 +557,7 @@ export function TarjetaImportacion({
       alResumen(
         `[Resultado de la vista previa de importación: ${JSON.stringify(v.resumen)}] Explíquelo en máximo dos frases cortas, sin listas ni números de fila: la tabla ya muestra el detalle.`,
       );
-    })();
+    })().catch(() => setError("No se pudo completar la vista previa. Revise la conexión y vuelva a intentarlo."));
     // Solo una vez por tarjeta (entrada usa el estado inicial).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [libro, fuente, alResumen]);
@@ -543,7 +567,13 @@ export function TarjetaImportacion({
     if (!filas) return;
     setEstado("revisando");
     setError(null);
-    const v = await previsualizarImportacion(entrada(filas, cambios));
+    const v = await previsualizarImportacion(entrada(filas, cambios)).catch(() => null);
+    if (!v) {
+      setVista(null);
+      setError("No se pudo actualizar la vista previa. Revise su conexión.");
+      setEstado("lista");
+      return;
+    }
     setVista(v);
     if (!v.ok) setError(v.mensaje ?? "No se pudo revisar el archivo.");
     setEstado("lista");
@@ -559,7 +589,13 @@ export function TarjetaImportacion({
     if (!filas) return;
     setEstado("importando");
     setError(null);
-    const r = await confirmarImportacion(archivo, entrada(filas));
+    const r = await confirmarImportacion(archivo, entrada(filas)).catch(() => null);
+    if (!r) {
+      setError("No se pudo comprobar si se guardó el lote. Revise los registros antes de repetir la importación.");
+      setVista(null);
+      setEstado("lista");
+      return;
+    }
     if (r.ok && r.loteId) {
       setLote({ id: r.loteId, mensaje: r.mensaje, fecha: new Date() });
       setEstado("importada");
@@ -573,7 +609,12 @@ export function TarjetaImportacion({
   async function deshacer() {
     if (!lote) return;
     setEstado("deshaciendo");
-    const r = await deshacerLote(lote.id);
+    const r = await deshacerLote(lote.id).catch(() => null);
+    if (!r) {
+      setError("Se perdió la conexión. Compruebe el estado del lote antes de reintentar.");
+      setEstado("importada");
+      return;
+    }
     setDeshecho(r);
     setEstado(r.ok ? "deshecha" : "importada");
     if (r.ok) alNota(`[Se deshizo el lote: ${r.mensaje}]`);
@@ -657,6 +698,11 @@ export function TarjetaImportacion({
         )}
 
         {error && <AvisoError>{error}</AvisoError>}
+        {error && filas && !v && !lote && (
+          <button type="button" className={`${btnSec} mx-3.5 mt-2`} onClick={() => void revisarDeNuevo({})}>
+            Revisar de nuevo
+          </button>
+        )}
 
         {estado === "lista" || estado === "importando" || (estado === "revisando" && v) ? (
           <Acciones>
@@ -721,6 +767,7 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
   const [abierto, setAbierto] = useState(false);
   const [ancho, setAncho] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
+  const [sesionChat, setSesionChat] = useState(0);
   const [inicio, setInicio] = useState<Date | null>(null);
   const [texto, setTexto] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -731,11 +778,13 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
 
   // Lo que ve el modelo (solo texto; el servidor envía los últimos 20).
   const historial = useRef<MensajeChat[]>([]);
-  const cola = useRef<{ modelo: string; visible: string | null; resumen?: boolean }[]>([]);
+  const cola = useRef<{ modelo: string; visible: string | null; resumen?: boolean; adjunto?: boolean }[]>([]);
   const trabajando = useRef(false);
   const generacion = useRef(0); // cambia con "Nueva conversación": lo que llegue tarde se ignora
   const libroRef = useRef<Libro | null>(null);
   const abortar = useRef<AbortController | null>(null);
+  const dialogo = useRef<HTMLDialogElement>(null);
+  const seguir = useRef(true);
   const lista = useRef<HTMLDivElement>(null);
   const entrada = useRef<HTMLTextAreaElement>(null);
   const archivo = useRef<HTMLInputElement>(null);
@@ -749,12 +798,13 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
 
   // Scroll automático al último mensaje.
   useEffect(() => {
-    lista.current?.scrollTo({ top: lista.current.scrollHeight });
+    if (seguir.current) lista.current?.scrollTo({ top: lista.current.scrollHeight });
   }, [items, estado, abierto]);
 
   // Ctrl+K (o Cmd+K) abre y cierra; Esc cierra.
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (document.querySelector("dialog[open]") && !dialogo.current?.open)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setAbierto((a) => !a);
@@ -768,8 +818,14 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
 
   // Al abrir, el foco va al cuadro de texto.
   useEffect(() => {
-    if (abierto) entrada.current?.focus();
-  }, [abierto]);
+    const d = dialogo.current;
+    if (!d) return;
+    if (abierto && !d.open) {
+      d.showModal();
+      entrada.current?.focus();
+      if (seguir.current && lista.current) lista.current.scrollTop = lista.current.scrollHeight;
+    } else if (!abierto && d.open) d.close();
+  }, [abierto, enNavegador]);
 
   // El cuadro de texto crece de 1 a 6 líneas.
   useEffect(() => {
@@ -777,7 +833,7 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
     if (!t) return;
     t.style.height = "auto";
     t.style.height = `${Math.min(t.scrollHeight, 6 * 21 + 12)}px`;
-  }, [texto]);
+  }, [texto, abierto]);
 
   useEffect(() => () => abortar.current?.abort(), []);
 
@@ -795,10 +851,11 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
     const gen = generacion.current;
     try {
       while (cola.current.length && gen === generacion.current) {
-        const { modelo, visible, resumen } = cola.current.shift()!;
+        const { modelo, visible, resumen, adjunto } = cola.current.shift()!;
         if (visible !== null) agregar({ clase: "nota", texto: visible });
-        historial.current.push({ rol: "user", texto: modelo });
-        await conversar(resumen === true);
+        const turno: MensajeChat = { rol: "user", texto: modelo };
+        historial.current.push(turno);
+        await conversar(resumen === true, turno, !!adjunto);
       }
     } finally {
       trabajando.current = false;
@@ -808,9 +865,15 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
       if (gen !== generacion.current && cola.current.length) void procesar();
     }
 
-    async function conversar(esResumen: boolean) {
+    async function conversar(esResumen: boolean, turno: MensajeChat, adjunto: boolean) {
       const idRespuesta = nuevoId();
       let respuesta = "";
+      let fallo = false;
+      function avisarFallo(mensaje: string) {
+        fallo = true;
+        respuesta += (respuesta ? "\n\n" : "") + mensaje;
+        actualizar(respuesta, true);
+      }
       const extras: string[] = []; // lo que el modelo hizo con herramientas, para el siguiente turno
       setItems((xs) => [...xs, { id: idRespuesta, clase: "mensaje", rol: "assistant", texto: "" }]);
       const actualizar = (t: string, error = false) => {
@@ -830,48 +893,42 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
         });
         if (!r.ok || !r.body) {
           const e = (await r.json().catch(() => null)) as { error?: string } | null;
-          actualizar(e?.error ?? "No se pudo hablar con el asistente.", true);
+          avisarFallo(e?.error ?? "No se pudo hablar con el asistente.");
           return;
         }
-        const lector = r.body.getReader();
-        const deco = new TextDecoder();
-        let resto = "";
-        for (;;) {
-          const { value, done } = await lector.read();
-          if (done) break;
-          resto += deco.decode(value, { stream: true });
-          const lineas = resto.split("\n");
-          resto = lineas.pop() ?? "";
-          for (const l of lineas) {
-            if (!l.trim() || gen !== generacion.current) continue;
-            const e = JSON.parse(l) as Evento;
-            if (e.tipo === "texto") {
-              respuesta += e.texto;
-              actualizar(respuesta);
-              setEstado(null);
-            } else if (e.tipo === "estado") {
-              setEstado(e.texto);
-            } else if (e.tipo === "borrador") {
-              agregar({ clase: "borrador", borrador: e.borrador });
-              extras.push(`[Mostré el borrador: ${e.borrador.titulo}]`);
-            } else if (e.tipo === "mapeo") {
-              agregar({ clase: "importacion", fuente: { modo: "mapeo", mapeo: e.mapeo }, archivo: lib?.nombre ?? "archivo" });
-              extras.push(`[Propuse importar la hoja "${e.mapeo.hoja}" como ${NOMBRE_TIPO[e.mapeo.tipo]}]`);
-            } else if (e.tipo === "importar_campana") {
-              agregar({ clase: "importacion", fuente: { modo: "campana", hoja: e.hoja, filtro: e.filtro }, archivo: lib?.nombre ?? "archivo" });
-              extras.push(`[Pedí la vista previa de la hoja "${e.hoja}" (formato de campaña, alcance: ${e.filtro.alcance})]`);
-            } else if (e.tipo === "error") {
-              respuesta += (respuesta ? "\n\n" : "") + e.texto;
-              actualizar(respuesta, true);
-            }
+        for await (const e of leerEventos(r.body)) {
+          if (gen !== generacion.current) return;
+          if (e.tipo === "texto") {
+            respuesta += e.texto;
+            actualizar(respuesta);
+            setEstado(null);
+          } else if (e.tipo === "estado") {
+            setEstado(e.texto);
+          } else if (e.tipo === "borrador") {
+            agregar({ clase: "borrador", borrador: e.borrador });
+            extras.push(`[Mostré el borrador: ${e.borrador.titulo}]`);
+          } else if (e.tipo === "mapeo") {
+            agregar({ clase: "importacion", fuente: { modo: "mapeo", mapeo: e.mapeo }, archivo: lib?.nombre ?? "archivo" });
+            extras.push(`[Propuse importar la hoja "${e.mapeo.hoja}" como ${NOMBRE_TIPO[e.mapeo.tipo]}]`);
+          } else if (e.tipo === "importar_campana") {
+            agregar({ clase: "importacion", fuente: { modo: "campana", hoja: e.hoja, filtro: e.filtro }, archivo: lib?.nombre ?? "archivo" });
+            extras.push(`[Pedí la vista previa de la hoja "${e.hoja}" (formato de campaña, alcance: ${e.filtro.alcance})]`);
+          } else if (e.tipo === "error") {
+            avisarFallo(e.texto);
           }
         }
+        if (!respuesta.trim() && !extras.length) avisarFallo("El asistente no devolvió una respuesta. Intente de nuevo.");
       } catch {
-        if (!control.signal.aborted) actualizar(respuesta + (respuesta ? "\n\n" : "") + "Se perdió la conexión con el asistente.", true);
+        if (!fallo) avisarFallo(control.signal.aborted ? "Respuesta detenida." : "Se interrumpió la conexión. Puede volver a enviar su pregunta.");
       } finally {
         if (abortar.current === control) abortar.current = null;
         if (gen === generacion.current) {
-          const completo = [respuesta.trim(), ...extras].filter(Boolean).join("\n");
+          // No se reenvían como respuestas los errores ni el texto interrumpido.
+          if (fallo && !extras.length) {
+            historial.current = historial.current.filter((m) => m !== turno);
+            if (adjunto) setAdjuntoNuevo(true);
+          }
+          const completo = [fallo ? "" : respuesta.trim(), ...extras].filter(Boolean).join("\n");
           if (completo) historial.current.push({ rol: "assistant", texto: completo });
           // Sin texto (solo hubo tarjetas): se quita la fila vacía.
           if (!respuesta.trim()) setItems((xs) => xs.filter((x) => x.id !== idRespuesta));
@@ -882,16 +939,17 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
 
   const enviarAlModelo = useCallback(
     (modelo: string, visible: string | null, resumen = false) => {
+      if (sesionChat !== generacion.current) return;
       cola.current.push({ modelo, visible, resumen });
       void procesar();
     },
-    [procesar],
+    [procesar, sesionChat],
   );
 
   // Notas para el siguiente turno (confirmaciones, importaciones): no disparan respuesta.
   const anotar = useCallback((nota: string) => {
-    historial.current.push({ rol: "user", texto: nota });
-  }, []);
+    if (sesionChat === generacion.current) historial.current.push({ rol: "user", texto: nota });
+  }, [sesionChat]);
 
   const archivoPendiente = libro && adjuntoNuevo ? libro : null;
   const puedeEnviar = !ocupado && !leyendo && (texto.trim() !== "" || !!archivoPendiente);
@@ -899,6 +957,7 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
   function enviar(textoDirecto?: string) {
     const t = (textoDirecto ?? texto).trim();
     if (ocupado || leyendo || (!t && !archivoPendiente)) return;
+    seguir.current = true;
     if (textoDirecto === undefined) setTexto("");
     let modelo = t;
     let adjunto: Adjunto | undefined;
@@ -913,12 +972,15 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
     }
     if (!inicio) setInicio(new Date());
     agregar({ clase: "mensaje", rol: "user", texto: t, adjunto });
-    cola.current.push({ modelo, visible: null });
+    cola.current.push({ modelo, visible: null, adjunto: !!adjunto });
     void procesar();
   }
 
   function nuevaConversacion() {
     generacion.current++;
+    setSesionChat(generacion.current);
+    seguir.current = true;
+    setLeyendo(false);
     abortar.current?.abort();
     abortar.current = null;
     cola.current = [];
@@ -942,22 +1004,19 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
 
   async function alElegirArchivo(f: File | undefined) {
     if (!f) return;
-    if (!/\.(xlsx|csv)$/i.test(f.name)) {
-      agregar({ clase: "nota", texto: "Solo se pueden adjuntar archivos .xlsx o .csv." });
-      return;
-    }
+    const gen = generacion.current;
     setLeyendo(true);
     try {
       const l = await leerArchivo(f);
+      if (gen !== generacion.current) return;
       setLibro(l);
       libroRef.current = l;
       setAdjuntoNuevo(true);
       entrada.current?.focus();
     } catch (e) {
-      agregar({ clase: "nota", texto: e instanceof Error ? e.message : "No se pudo leer el archivo." });
+      if (gen === generacion.current) agregar({ clase: "nota", texto: e instanceof Error ? e.message : "No se pudo leer el archivo." });
     } finally {
-      setLeyendo(false);
-      if (archivo.current) archivo.current.value = "";
+      if (gen === generacion.current) setLeyendo(false);
     }
   }
 
@@ -972,9 +1031,9 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
         onClick={() => setAbierto((a) => !a)}
         aria-expanded={abierto}
         aria-controls="panel-asistente"
-        aria-keyshortcuts="Control+K"
+        aria-keyshortcuts="Control+K Meta+K" aria-label="Asistente"
         title="Asistente (Ctrl+K)"
-        className={`flex h-[42px] flex-none cursor-pointer items-center gap-2 rounded-ctl pr-4 pl-3 font-semibold transition max-[859px]:order-2 max-[480px]:pr-3 ${
+        className={`flex h-[42px] flex-none cursor-pointer items-center gap-2 rounded-ctl pr-4 pl-3 font-semibold transition max-[859px]:order-1 max-[859px]:ml-auto max-[480px]:pr-3 ${
           abierto ? "bg-grad text-white shadow-boton" : "bg-white text-brand shadow-neu-out-sm hover:brightness-98"
         }`}
       >
@@ -991,14 +1050,12 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
           dentro de ella a los elementos position:fixed. */}
       {enNavegador &&
         createPortal(
-          <>
-            {/* Velo: clic fuera cierra. En celular el panel ocupa toda la pantalla y no hay velo. */}
-            {abierto && <div className="fixed inset-0 z-40 bg-velo max-[859px]:hidden" aria-hidden="true" onClick={() => setAbierto(false)} />}
-
-            {/* Siempre montado (solo se oculta): así las tarjetas no se repiten al reabrir. */}
+          <dialog ref={dialogo} aria-label="Asistente" onCancel={() => setAbierto(false)}
+            onClick={(e) => { if (e.target === e.currentTarget) setAbierto(false); }}
+            className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 backdrop:bg-velo">
+            {/* Se mantienen las tarjetas al cerrar y reabrir. */}
             <aside
               id="panel-asistente"
-              role="dialog"
               aria-label="Asistente"
               aria-hidden={!abierto}
               aria-busy={ocupado}
@@ -1039,7 +1096,10 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
               </header>
 
               {/* Cuerpo con scroll */}
-              <div ref={lista} className="asistente-cuerpo flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[18px] pt-5 pb-2" aria-live="polite">
+              <div ref={lista} onScroll={(e) => {
+                const el = e.currentTarget;
+                seguir.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+              }} className="asistente-cuerpo flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[18px] pt-5 pb-2" aria-live="polite">
                 {items.length === 0 ? (
                   <div className="my-auto px-1 py-2">
                     <h2 className="mb-1 text-[22px] leading-[30px] font-bold tracking-[-.01em]">{primerNombre ? `Hola, ${primerNombre}` : "Hola"}</h2>
@@ -1049,8 +1109,12 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                         <button
                           key={s.texto}
                           type="button"
-                          onClick={() => enviar(s.texto)}
-                          disabled={ocupado}
+                          onClick={() => {
+                            if (s.icono === "+") archivo.current?.click();
+                            else if (s.icono === "?") { setTexto("Buscar a "); entrada.current?.focus(); }
+                            else enviar(s.texto);
+                          }}
+                          disabled={ocupado || leyendo}
                           className="flex cursor-pointer items-center gap-3 rounded-[16px] bg-white px-3.5 py-3 text-left shadow-neu-out-sm transition hover:-translate-y-px hover:text-brand"
                         >
                           <span className="flex h-8 w-8 flex-none items-center justify-center rounded-[10px] bg-neu font-semibold text-brand shadow-neu-in">{s.icono}</span>
@@ -1063,7 +1127,7 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                     </div>
                     <p className="mt-[18px] flex gap-2 text-[12.5px] leading-[18px] text-muted">
                       <IconoEscudo />
-                      El archivo se lee en su equipo y no se guarda. La conversación se borra al recargar.
+                      Al adjuntar se envía un resumen con hojas, encabezados y cantidades. La conversación se borra al recargar.
                     </p>
                   </div>
                 ) : (
@@ -1078,7 +1142,7 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                           <div key={it.id} className="flex max-w-[84%] flex-col items-end gap-1.5 self-end">
                             {it.adjunto && <FichaArchivo a={it.adjunto} />}
                             {it.texto && (
-                              <span className="rounded-[18px_18px_6px_18px] bg-grad px-3.5 py-2.5 whitespace-pre-wrap text-white shadow-burbuja">{it.texto}</span>
+                              <span className="rounded-[18px_18px_6px_18px] bg-grad px-3.5 py-2.5 wrap-anywhere whitespace-pre-wrap text-white shadow-burbuja">{it.texto}</span>
                             )}
                           </div>
                         );
@@ -1092,6 +1156,12 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                             ) : (
                               <div className={it.error ? "text-warn-ink" : ""}>
                                 <TextoModelo texto={it.texto} />
+                                {it.error && anterior?.clase === "mensaje" && anterior.rol === "user" && anterior.texto && (
+                                  <button type="button" className="mt-2 cursor-pointer text-[13px] font-semibold text-brand underline"
+                                    disabled={ocupado || !!texto} onClick={() => { setTexto(anterior.texto); entrada.current?.focus(); }}>
+                                    Recuperar pregunta
+                                  </button>
+                                )}
                               </div>
                             )}
                           </FilaBot>
@@ -1164,7 +1234,7 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                     value={texto}
                     onChange={(e) => setTexto(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         enviar();
                       }
@@ -1179,14 +1249,17 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                     <input
                       ref={archivo}
                       type="file"
-                      accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                      accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                       className="hidden"
-                      onChange={(e) => alElegirArchivo(e.target.files?.[0])}
+                      onChange={(e) => {
+                        void alElegirArchivo(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
                     />
                     <button
                       type="button"
                       onClick={() => archivo.current?.click()}
-                      disabled={leyendo}
+                      disabled={leyendo || ocupado}
                       className={claseIcono}
                       title="Adjuntar Excel o CSV"
                       aria-label="Adjuntar Excel o CSV"
@@ -1194,19 +1267,28 @@ export default function Asistente({ nombre = "" }: { nombre?: string }) {
                       <IconoClip />
                     </button>
                     <span className="flex-1 truncate text-[12px] text-faint">Enter para enviar · Shift+Enter nueva línea</span>
-                    <button
-                      type="submit"
-                      disabled={!puedeEnviar}
-                      aria-label="Enviar"
-                      className="flex h-[38px] w-[38px] flex-none cursor-pointer items-center justify-center rounded-[12px] bg-grad text-white shadow-icono transition disabled:cursor-not-allowed disabled:bg-apagado disabled:bg-none disabled:shadow-none"
-                    >
-                      <IconoEnviar />
-                    </button>
+                    {ocupado ? (
+                      <button type="button" className={btnSec} onClick={() => {
+                        cola.current = [];
+                        abortar.current?.abort();
+                      }}>
+                        <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-brand" /> Detener
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!puedeEnviar}
+                        aria-label="Enviar"
+                        className="flex h-[38px] w-[38px] flex-none cursor-pointer items-center justify-center rounded-[12px] bg-grad text-white shadow-icono transition disabled:cursor-not-allowed disabled:bg-apagado disabled:bg-none disabled:shadow-none"
+                      >
+                        <IconoEnviar />
+                      </button>
+                    )}
                   </div>
                 </div>
               </form>
             </aside>
-          </>,
+          </dialog>,
           document.body,
         )}
     </>

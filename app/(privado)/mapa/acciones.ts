@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { comunaDe, type ComunaBD } from "@/lib/mapa";
+import { porPaginas } from "@/lib/paginacion";
 import { rutaPersona } from "@/lib/rutas";
 import { crearClienteServidor } from "@/lib/supabase/server";
 import type { TipoReferente } from "@/lib/ejes";
@@ -28,15 +29,11 @@ function nombresValidos(v: unknown): string[] | null {
 
 export async function personasDePuesto(nombres: string[]): Promise<PersonaDePuesto[] | null> {
   const lista = nombresValidos(nombres);
-  if (!lista) return null;
+  return lista ? personasDeLugar("puesto_votacion", lista) : null;
+}
+
+async function personasDeLugar(campo: "puesto_votacion" | "barrio", nombres: string[]): Promise<PersonaDePuesto[] | null> {
   const supabase = await crearClienteServidor();
-  const { data, error } = await supabase
-    .from("personas")
-    .select("id,nombre,mesa,barrio,vinculos(activo,referente:referentes(id,tipo,nombre))")
-    .in("puesto_votacion", lista)
-    .order("nombre")
-    .limit(1000);
-  if (error) return null;
   type Fila = {
     id: string;
     nombre: string;
@@ -44,7 +41,13 @@ export async function personasDePuesto(nombres: string[]): Promise<PersonaDePues
     barrio: string | null;
     vinculos: { activo: boolean; referente: { id: string; tipo: TipoReferente; nombre: string } | null }[];
   };
-  return (data as unknown as Fila[]).map((p) => {
+  const filas = await porPaginas<Fila>((desde, hasta) =>
+    supabase.from("personas")
+      .select("id,nombre,mesa,barrio,vinculos(activo,referente:referentes(id,tipo,nombre))")
+      .in(campo, nombres).order("nombre").order("id").range(desde, hasta),
+  ).catch(() => null);
+  if (!filas) return null;
+  return filas.map((p) => {
     const r = p.vinculos.find((v) => v.activo && v.referente)?.referente ?? null;
     const activos = p.vinculos.filter((v) => v.activo && v.referente).map((v) => v.referente!.id);
     return { id: p.id, nombre: p.nombre, mesa: p.mesa, barrio: p.barrio, lider: r?.nombre ?? null, referentes: activos, href: rutaPersona(p.id, r) };
@@ -61,8 +64,8 @@ export async function guardarUbicacionPuesto(
   if (!lista || !Number.isFinite(lat) || !Number.isFinite(lon)) return { ok: false, mensaje: "Datos no válidos." };
   if (!dentroDelMunicipio(lat, lon)) return { ok: false, mensaje: "Ese punto está fuera de Valledupar." };
   const supabase = await crearClienteServidor();
-  const { data: comunas } = await supabase.from("comunas").select("nombre,geometria");
-  const comuna = comunaDe(lon, lat, (comunas ?? []) as Pick<ComunaBD, "nombre" | "geometria">[]);
+  const comuna = await comunaDelPunto(supabase, lat, lon);
+  if (comuna === undefined) return { ok: false, mensaje: "No se pudieron verificar las comunas. No se guardó el punto." };
   const { error } = await supabase
     .from("puestos_votacion")
     .update({
@@ -101,31 +104,13 @@ const nombreValido = (n: unknown): n is string => typeof n === "string" && n.len
 /** Personas que viven en un barrio (con todas sus formas de escribirlo). */
 export async function personasDeBarrio(nombres: string[]): Promise<PersonaDePuesto[] | null> {
   if (!Array.isArray(nombres) || nombres.length === 0 || nombres.length > 30 || !nombres.every(nombreValido)) return null;
-  const supabase = await crearClienteServidor();
-  const { data, error } = await supabase
-    .from("personas")
-    .select("id,nombre,mesa,barrio,vinculos(activo,referente:referentes(id,tipo,nombre))")
-    .in("barrio", nombres)
-    .order("nombre")
-    .limit(1000);
-  if (error) return null;
-  type Fila = {
-    id: string;
-    nombre: string;
-    mesa: number | null;
-    barrio: string | null;
-    vinculos: { activo: boolean; referente: { id: string; tipo: TipoReferente; nombre: string } | null }[];
-  };
-  return (data as unknown as Fila[]).map((p) => {
-    const r = p.vinculos.find((v) => v.activo && v.referente)?.referente ?? null;
-    const activos = p.vinculos.filter((v) => v.activo && v.referente).map((v) => v.referente!.id);
-    return { id: p.id, nombre: p.nombre, mesa: p.mesa, barrio: p.barrio, lider: r?.nombre ?? null, referentes: activos, href: rutaPersona(p.id, r) };
-  });
+  return personasDeLugar("barrio", nombres);
 }
 
 async function comunaDelPunto(supabase: Awaited<ReturnType<typeof crearClienteServidor>>, lat: number, lon: number) {
-  const { data: comunas } = await supabase.from("comunas").select("nombre,geometria");
-  return comunaDe(lon, lat, (comunas ?? []) as Pick<ComunaBD, "nombre" | "geometria">[]);
+  const { data: comunas, error } = await supabase.from("comunas").select("nombre,geometria");
+  if (error || !comunas?.length) return undefined;
+  return comunaDe(lon, lat, comunas as Pick<ComunaBD, "nombre" | "geometria">[]);
 }
 
 export async function guardarUbicacionBarrio(
@@ -137,6 +122,7 @@ export async function guardarUbicacionBarrio(
   if (!dentroDelMunicipio(lat, lon)) return { ok: false, mensaje: "Ese punto está fuera de Valledupar." };
   const supabase = await crearClienteServidor();
   const comuna = await comunaDelPunto(supabase, lat, lon);
+  if (comuna === undefined) return { ok: false, mensaje: "No se pudieron verificar las comunas. No se guardó el punto." };
   const { error } = await supabase
     .from("barrios")
     .update({ lat, lon, comuna, ubicacion_fuente: "manual", ubicacion_confirmada: true, ubicado_at: new Date().toISOString() })
@@ -217,6 +203,7 @@ export async function ubicarBarrioConAsistente(nombre: string): Promise<Resultad
   let aviso = "";
   if (propuesta.ok) {
     const comunaPunto = await comunaDelPunto(supabase, propuesta.lat, propuesta.lon);
+    if (comunaPunto === undefined) return { ok: false, mensaje: "No se pudieron verificar las comunas. No se guardó el punto.", gasto };
     if (comunaFuente && comunaPunto !== comunaFuente && propuesta.confianza === "baja") {
       // Una estimación que cae en otra comuna engañaría en el mapa: se deja solo la comuna.
       aviso = ` (El punto aproximado caía en ${comunaPunto ?? "zona rural"}; se descartó y se dejó la comuna de las fuentes.)`;

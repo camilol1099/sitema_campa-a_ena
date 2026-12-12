@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { personasPendientes } from "@/lib/filtros";
 import { connection } from "next/server";
 import PanelRevision from "@/components/revision";
 import { revision, todosLosReferentes } from "@/lib/datos";
@@ -13,7 +14,7 @@ export default async function PaginaRevision() {
   // Datos de cada visita (dependen de la sesión): no se prerenderiza.
   await connection();
   const [datos, referentes] = await Promise.all([revision(), todosLosReferentes()]);
-  const total = datos.sinLider.length + datos.cedulaInvalida.length + datos.repetidaExcel.length;
+  const total = personasPendientes(datos);
 
   return (
     <main className="px-[18px] pt-[26px] pb-9 max-[859px]:px-2 max-[859px]:pt-[18px]">
@@ -24,7 +25,7 @@ export default async function PaginaRevision() {
             "No hay personas pendientes de revisar."
           ) : (
             <>
-              <b className="font-semibold text-ink">{fmt(total)} personas</b> necesitan que usted decida algo. Corríjalas aquí y quedan guardadas.
+              <b className="font-semibold text-ink">{fmt(total)} {total === 1 ? "persona pendiente" : "personas pendientes"}</b>. Una persona puede aparecer en más de un grupo.
             </>
           )}
         </p>

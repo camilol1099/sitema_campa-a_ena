@@ -81,7 +81,7 @@ export function Pestanas({ items, etiqueta, className = "" }: { items: Pestana[]
           href={p.href}
           prefetch={p.prefetch}
           aria-current={p.activa ? "page" : undefined}
-          className={`flex h-[38px] flex-none items-center gap-2 rounded-[12px] px-3.5 whitespace-nowrap max-[1480px]:px-2.5 transition duration-150 ${
+          className={`flex h-[38px] flex-none items-center gap-2 rounded-[12px] px-3.5 whitespace-nowrap max-[1600px]:px-2.5 transition duration-150 ${
             p.activa ? "bg-white font-semibold text-brand shadow-neu-out-sm" : "font-medium text-muted hover:text-ink"
           }`}
         >
@@ -125,7 +125,7 @@ export function Filtros<K extends string>({
           type="button"
           aria-pressed={valor === k}
           onClick={() => alCambiar(k)}
-          className={`h-8 flex-1 cursor-pointer rounded-[10px] px-2 text-[13px] transition duration-150 ${
+          className={`min-h-9 flex-1 cursor-pointer rounded-[10px] px-2 py-1 leading-4 text-[13px] transition duration-150 ${
             valor === k ? "bg-white font-semibold text-brand shadow-neu-out-sm" : "font-medium text-muted hover:text-ink"
           }`}
         >
@@ -180,7 +180,7 @@ export function Pildora({ tono: t = "gris", children }: { tono?: TonoPildora; ch
         ? "bg-note text-note-ink"
         : "bg-white/75 text-muted ring-1 ring-linea ring-inset";
   return (
-    <span className={`inline-block rounded-full px-[9px] text-[12px] leading-5 whitespace-nowrap ${color}`}>
+    <span className={`inline-block rounded-full px-[9px] text-[12px] max-w-full leading-5 break-words ${color}`}>
       {children}
     </span>
   );

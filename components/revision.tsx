@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition, type FormEvent } from "react";
+import { memo, useCallback, useState, useTransition, type FormEvent } from "react";
 import { arreglarPersona, eliminarPersona, type Resultado } from "@/app/(privado)/acciones";
 import type { PersonaRevision, Revision } from "@/lib/datos";
+import { digitosCedula, filtroPalabras } from "@/lib/filtros";
 import { rutaPersona } from "@/lib/rutas";
 import type { ReferenteResumen } from "@/lib/tipos";
 import { AreaTexto, Aviso, Campo, Texto } from "./campos";
@@ -35,7 +36,7 @@ const GRUPOS: Record<Grupo, { titulo: string; explicacion: string }> = {
   },
 };
 
-function FilaRevision({ p, grupo, referentes, sinLiderId }: { p: PersonaRevision; grupo: Grupo; referentes: ReferenteResumen[]; sinLiderId: string | null }) {
+const FilaRevision = memo(function FilaRevision({ p, grupo, referentes, sinLiderId, oculta, alEditar }: { alEditar: (id: string) => void; oculta: boolean; p: PersonaRevision; grupo: Grupo; referentes: ReferenteResumen[]; sinLiderId: string | null }) {
   const router = useRouter();
   const avisar = useToast();
   const [resultado, setResultado] = useState<Resultado | null>(null);
@@ -52,7 +53,9 @@ function FilaRevision({ p, grupo, referentes, sinLiderId }: { p: PersonaRevision
       return;
     }
     iniciar(async () => {
-      const r = await arreglarPersona(fd);
+      const r = await arreglarPersona(fd).catch((): Resultado => ({
+        ok: false, mensaje: "Se perdió la conexión. Verifique el registro antes de volver a guardar.",
+      }));
       setResultado(r);
       if (r.ok) {
         avisar(`${p.nombre}: cambios guardados`);
@@ -62,8 +65,9 @@ function FilaRevision({ p, grupo, referentes, sinLiderId }: { p: PersonaRevision
   }
 
   return (
-    <li className="rounded-card bg-white/80 p-4 shadow-neu-out-sm">
+    <li hidden={oculta} className="rounded-card bg-white/80 p-4 shadow-neu-out-sm">
       <form
+        onChange={() => alEditar(p.id)}
         onSubmit={(e: FormEvent<HTMLFormElement>) => {
           e.preventDefault();
           enviar(e.currentTarget);
@@ -135,7 +139,9 @@ function FilaRevision({ p, grupo, referentes, sinLiderId }: { p: PersonaRevision
             disabled={guardando}
             onClick={() =>
               iniciar(async () => {
-                const r = await eliminarPersona(p.id);
+                const r = await eliminarPersona(p.id).catch((): Resultado => ({
+                  ok: false, mensaje: "No se pudo comprobar si se eliminó el registro. Recargue para verificarlo.",
+                }));
                 setBorrar(false);
                 setResultado(r);
                 if (r.ok) {
@@ -151,20 +157,36 @@ function FilaRevision({ p, grupo, referentes, sinLiderId }: { p: PersonaRevision
       </Dialogo>
     </li>
   );
-}
+});
+
+const TAMANO = 15;
 
 export default function PanelRevision({ datos, referentes }: { datos: Revision; referentes: ReferenteResumen[] }) {
   const conteo = (g: Grupo) => datos[g].length;
   const primero = (Object.keys(GRUPOS) as Grupo[]).find((g) => conteo(g) > 0) ?? "sinLider";
   const [grupo, setGrupo] = useState<Grupo>(primero);
   const lista = datos[grupo];
+  const [texto, setTexto] = useState("");
+  const [limite, setLimite] = useState(TAMANO);
+  // Un filtro no debe desmontar un formulario que la usuaria ya empezó a editar.
+  const [editadas, setEditadas] = useState<Set<string>>(new Set());
+  const alEditar = useCallback((id: string) => {
+    setEditadas((prev) => prev.has(id) ? prev : new Set(prev).add(id));
+  }, []);
+  const coincide = filtroPalabras(texto);
+  const numeros = digitosCedula(texto);
+  const resultados = lista.filter((p) => numeros
+    ? digitosCedula(p.cedula ?? "")?.includes(numeros)
+    : coincide(p.nombre, p.barrio, ...p.referentes.map((r) => r.nombre))
+  );
+  const visibles = new Set(resultados.slice(0, limite).map((p) => p.id));
 
   return (
     <>
       <Filtros
         etiqueta="Qué revisar"
         valor={grupo}
-        alCambiar={setGrupo}
+        alCambiar={(g) => { setGrupo(g); setTexto(""); setLimite(TAMANO); setEditadas(new Set()); }}
         opciones={(Object.keys(GRUPOS) as Grupo[]).map((g) => [g, `${GRUPOS[g].titulo} (${conteo(g)})`])}
         className="mb-3 max-w-[720px] max-[640px]:flex-col"
       />
@@ -173,11 +195,26 @@ export default function PanelRevision({ datos, referentes }: { datos: Revision; 
         {lista.length === 0 ? (
           <Vacio>No hay nada pendiente aquí.</Vacio>
         ) : (
-          <ul className="grid gap-3">
-            {lista.map((p) => (
-              <FilaRevision key={p.id} p={p} grupo={grupo} referentes={referentes} sinLiderId={datos.sinLiderId} />
-            ))}
-          </ul>
+          <>
+            <div className="mb-4 flex flex-wrap items-center gap-3">
+              <Texto className="max-w-[430px]" type="search" value={texto} onChange={(e) => { setTexto(e.target.value); setLimite(TAMANO); }}
+                aria-label="Filtrar pendientes" placeholder="Nombre, cédula, barrio o líder" />
+              <span role="status" className="num text-[13px] text-muted">{visibles.size} de {resultados.length} {texto.trim() ? "coincidencias" : "pendientes"}</span>
+            </div>
+            {!visibles.size && <Vacio>No se encontraron coincidencias en este grupo.</Vacio>}
+            <ul className="grid gap-3">
+              {lista.filter((p) => visibles.has(p.id) || editadas.has(p.id)).map((p) => (
+                <FilaRevision alEditar={alEditar} key={`${grupo}-${p.id}`} oculta={!visibles.has(p.id)} p={p} grupo={grupo} referentes={referentes} sinLiderId={datos.sinLiderId} />
+              ))}
+            </ul>
+            {resultados.length > limite && (
+              <div className="mt-4 flex justify-center">
+                <Boton onClick={() => setLimite((n) => n + TAMANO)}>
+                  Mostrar {Math.min(TAMANO, resultados.length - limite)} más
+                </Boton>
+              </div>
+            )}
+          </>
         )}
       </Vidrio>
     </>

@@ -31,7 +31,7 @@ function useEnvio(
   useEffect(() => {
     if (!estado || estado.ok) return;
     const primero = formRef.current?.querySelector<HTMLElement>('[role="alert"], [role="status"]');
-    primero?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    primero?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus({ preventScroll: true });
   }, [estado]);
 
@@ -44,7 +44,9 @@ function useEnvio(
       return;
     }
     iniciar(async () => {
-      const r = await accion(fd);
+      const r = await accion(fd).catch((): Resultado => ({
+        ok: false, mensaje: "No se pudo comprobar el guardado. Revise la conexión y verifique el registro antes de repetirlo.",
+      }));
       setEstado(r);
       if (r.ok) alTerminar(r);
     });

@@ -45,6 +45,7 @@ export default function FormularioLogin() {
 
   return (
     <form
+      aria-busy={enviando}
       action={accion}
       className="w-full max-w-[420px] rounded-[28px] border border-white/28 bg-white/12 px-[34px] pt-9 pb-[30px] shadow-[0_30px_60px_-20px_rgba(0,0,0,.55),inset_0_1px_0_rgba(255,255,255,.35)] backdrop-blur-[26px] backdrop-saturate-150 max-[420px]:px-6"
     >
@@ -110,7 +111,7 @@ export default function FormularioLogin() {
       <button
         type="submit"
         disabled={enviando}
-        className="mt-1.5 inline-flex h-[52px] w-full cursor-pointer items-center justify-center gap-2 rounded-[16px] bg-[linear-gradient(135deg,#5cc341,#2f7a26_55%,#214820)] text-[15px] font-semibold text-white shadow-[0_14px_26px_-10px_rgba(72,167,51,.7),inset_0_1px_0_rgba(255,255,255,.4)] transition hover:-translate-y-px hover:brightness-107 active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-70"
+        className="mt-1.5 inline-flex h-[52px] w-full cursor-pointer items-center justify-center gap-2 rounded-[16px] bg-grad text-[15px] font-semibold text-white shadow-[0_14px_26px_-10px_rgba(72,167,51,.7),inset_0_1px_0_rgba(255,255,255,.4)] transition hover:-translate-y-px hover:brightness-107 active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-70"
       >
         {enviando ? "Ingresando..." : "Ingresar"}
         {!enviando && (
