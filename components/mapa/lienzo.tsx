@@ -267,7 +267,7 @@ export default function Lienzo({ centrado, fondo, comunas, puestos, barrios, cap
       primerEnfoque.current = false;
       if (!enfoque.clave) return;
     }
-    if (enfoque.puntos.length) m.flyToBounds(L.latLngBounds(enfoque.puntos), { padding: [50, 50], maxZoom: 16, duration: 0.7, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+    if (enfoque.puntos.length) m.flyToBounds(L.latLngBounds(enfoque.puntos), { paddingTopLeft: [25, 40], paddingBottomRight: [25, 15], maxZoom: 16, duration: 0.7, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
     else m.flyTo(CENTRO, 13, { duration: 0.7, animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
     // Solo al cambiar de líder o usar el control de centrar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
