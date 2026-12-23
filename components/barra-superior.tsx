@@ -56,6 +56,7 @@ function PestanasSecciones({ conteos, pendientes }: { conteos: Record<SlugEje, n
           activa: ruta === `/${slug}`,
         })),
         { href: "/mapa", texto: "Mapa", activa: ruta === "/mapa", prefetch: false },
+        { href: "/analisis", texto: "Análisis", activa: ruta === "/analisis", prefetch: false },
         // Personas que necesitan una decisión (sin líder, cédula no válida o repetida).
         { href: "/revision", texto: "Revisión", conteo: pendientes, activa: ruta === "/revision" },
       ]}

@@ -4,6 +4,7 @@ import { crearClienteServidor } from "@/lib/supabase/server";
 import { CATALOGOS, type Catalogo, type Catalogos } from "./catalogos";
 import { NOMBRE_SIN_LIDER } from "./sin-lider";
 import type { TipoReferente } from "./ejes";
+import { CANDIDATO, LISTA, type Metas, type PersonasDeReferente as PersonasPorReferente, type PuestoAnalisis, type PuestoSinCodigo, type VotosCandidato, type VotosLista } from "./electoral";
 import type { BarrioBD, ComunaBD, PorReferente, PuestoBD, ReferenteMapa } from "./mapa";
 import type {
   CifrasEje,
@@ -305,5 +306,28 @@ export async function datosMapa(): Promise<{
     barrios: barrios.map((x) => ({ ...x, personas: Number(x.personas) })).filter((x) => x.personas > 0),
     porReferente,
     referentes,
+  };
+}
+
+// Análisis electoral: resultados oficiales por puesto y cuántas personas registradas votan en cada uno (solo cifras).
+export async function datosAnalisis() {
+  const supabase = await crearClienteServidor();
+  const [puestos, listas, candidatos, sinPuesto, metas, porReferente, referentes] = await Promise.all([
+    supabase.rpc("analisis_puestos", { p_lista: LISTA, p_candidato: CANDIDATO }),
+    supabase.rpc("analisis_listas"),
+    supabase.rpc("analisis_candidatos", { p_lista: LISTA }),
+    supabase.rpc("analisis_sin_puesto"),
+    supabase.from("metas_puesto").select("codigo,meta"),
+    porPaginas<PersonasPorReferente>((desde, hasta) => supabase.rpc("analisis_referentes").range(desde, hasta)),
+    todosLosReferentes(),
+  ]);
+  return {
+    puestos: revisar<PuestoAnalisis[]>(puestos),
+    listas: revisar<VotosLista[]>(listas),
+    candidatos: revisar<VotosCandidato[]>(candidatos),
+    sinPuesto: revisar<PuestoSinCodigo[]>(sinPuesto),
+    metas: Object.fromEntries(revisar<{ codigo: string; meta: number }[]>(metas).map((m) => [m.codigo, m.meta])) as Metas,
+    porReferente,
+    referentes: referentes.map(({ id, nombre }) => ({ id, nombre })),
   };
 }

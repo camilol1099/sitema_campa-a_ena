@@ -207,6 +207,26 @@ autorizaron el tratamiento de datos. Por ahora solo líderes y sus personas (sin
 - Mapa: capa de barrios (verde hoja), «Dónde viven / Dónde votan» por comuna, ficha del barrio con quiénes viven ahí,
   y «Por ubicar» con el botón para ubicar los pendientes con el asistente (se puede detener).
 
+## Análisis electoral (etapas 1 y 2, desde el 2026-12-22)
+
+Une al sistema la propuesta de «inteligencia electoral» de IN-NOVA (documento de la doctora, piloto 2027).
+
+- Pestaña **Análisis** (`/analisis`, `lib/electoral.ts`, `components/analisis/`): votos de Jesús Perpiñán en 2023 por puesto y comuna
+  frente a las personas registradas hoy; listas al Concejo de 2019 y 2023 con sus curules (cifra repartidora, 18 por votos + 1 de oposición).
+- Datos: `puestos_electorales` y `votos_concejo` (solo sumas por puesto, del archivo mesa a mesa de la Registraduría). Se cargan con
+  `python scripts/cargar_resultados.py --guardar` (se puede repetir). 2023: lista «Unidos por Valledupar», 1.651 votos, segundo a 14 votos.
+- `puestos_votacion.codigo_2023` dice a qué puesto oficial corresponde cada nombre (los nombres no se cambian). «IE RAFAEL VALLE MEZA»
+  tiene dos sedes (02-05 y 03-04): queda sin asignar hasta que el desarrollador decida.
+- **Regla:** al análisis solo pasan totales por puesto, nunca datos de personas. Los resultados son de uso interno, no se divulgan.
+- Personas registradas no son votos: no presentarlas como pronóstico.
+- **Metas (etapa 2)**: `metas_puesto` (una por puesto oficial, la escribe la administradora; queda en el historial). Es de personas
+  registradas, no de votos; el sistema no sugiere metas. Al tocar un puesto: su meta y quién trae gente ahí. «Avance por líder»:
+  `analisis_referentes()` (solo cifras). Una persona con dos referentes cuenta en los dos.
+- **Es un trabajo aparte del ya entregado**: no publicar la pestaña hasta que el desarrollador lo diga.
+- Etapas siguientes, **sin construir y por confirmar**: 3) simulador de curules, solo si acierta
+  al probarlo con 2023; después, acceso para líderes, noticias e informes. Pendientes legales: autorizaciones con soporte, dato del censo
+  por persona, roles de acceso y contrato/propiedad del código con IN-NOVA.
+
 ## Eliminar registros (desde el 2026-11-10)
 
 - Botón "Eliminar" en la ficha de la persona y "Eliminar líder/empresario/aliado" en la ficha del referente,

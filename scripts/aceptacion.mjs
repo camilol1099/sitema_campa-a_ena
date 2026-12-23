@@ -970,6 +970,65 @@ console.log("\nA. Acceso y seguridad");
   }
 
   // =====================================================================
+  console.log("\nM. Análisis electoral");
+  await prueba("M1", "Análisis: votos oficiales de 2023, orden y búsqueda de puestos; sin sesión no entrega nada", async () => {
+    await page.goto(`${BASE}/analisis`);
+    await page.getByRole("heading", { name: "Análisis electoral" }).waitFor();
+    await page.getByText("1.651", { exact: true }).waitFor();
+    const tabla = page.getByRole("region", { name: "Puesto por puesto" });
+    await tabla.getByRole("button", { name: "Más votos 2023" }).click();
+    afirmar(/LEONIDAS ACUÑA/.test(await tabla.locator("tbody tr").first().innerText()), "el primero no es Leonidas Acuña");
+    await tabla.getByRole("searchbox").fill("guacoche");
+    afirmar((await tabla.locator("tbody tr").count()) === 1, "la búsqueda no filtra");
+    await page.getByRole("button", { name: "2019", exact: true }).click();
+    await page.getByText("EQUIPOAZUL").waitFor();
+    const { data } = await sb.rpc("analisis_listas");
+    afirmar(data.filter((l) => l.anio === 2023).reduce((s, l) => s + Number(l.votos), 0) === 188650, "los votos de 2023 no cuadran con el archivo oficial");
+    const r = await fetch(`${sb.supabaseUrl}/rest/v1/votos_concejo?select=votos&limit=1`, { headers: { apikey: sb.supabaseKey } });
+    const cuerpo = await r.json();
+    afirmar(!r.ok || cuerpo.length === 0, "sin sesión se ven los votos");
+  }, page);
+
+  await prueba("M2", "Análisis: poner, cambiar y quitar la meta de un puesto; avance por líder", async () => {
+    // Un puesto con gente y sin meta: así nunca se toca una meta real.
+    const { data: metas } = await sb.from("metas_puesto").select("codigo");
+    const { data: filas } = await sb.rpc("analisis_referentes").not("codigo", "is", null).order("personas", { ascending: false }).limit(200);
+    const fila = filas.find((f) => !metas.some((m) => m.codigo === f.codigo));
+    if (!fila) return "omitida: todos los puestos tienen meta";
+    const { data: puesto } = await sb.from("puestos_electorales").select("nombre").eq("anio", 2023).eq("codigo", fila.codigo).single();
+    const { data: ref } = await sb.from("referentes").select("nombre").eq("id", fila.referente_id).single();
+    const guardada = async () => (await sb.from("metas_puesto").select("meta").eq("codigo", fila.codigo).maybeSingle()).data?.meta ?? null;
+    try {
+      await page.goto(`${BASE}/analisis`);
+      const tabla = page.getByRole("region", { name: "Puesto por puesto" });
+      const abrir = async () => {
+        await tabla.getByRole("searchbox").fill(puesto.nombre);
+        await tabla.locator("tbody button").first().click();
+      };
+      const dialogo = page.locator("dialog[open]");
+      await abrir();
+      await dialogo.getByText(ref.nombre, { exact: true }).waitFor();
+      await dialogo.getByRole("textbox").fill("muchas");
+      await dialogo.getByRole("button", { name: "Guardar meta" }).click();
+      await dialogo.getByText("Escriba solo un número entero.").waitFor();
+      await dialogo.getByRole("textbox").fill("1.000");
+      await dialogo.getByRole("button", { name: "Guardar meta" }).click();
+      await dialogo.waitFor({ state: "hidden" });
+      afirmar((await guardada()) === 1000, `meta guardada: ${await guardada()}`);
+      await tabla.locator("tbody tr").first().getByText("1.000", { exact: true }).waitFor();
+      const lider = page.getByRole("region", { name: "Avance por líder" });
+      await lider.getByRole("combobox").selectOption(fila.referente_id);
+      await lider.locator("tbody tr", { hasText: puesto.nombre }).first().waitFor();
+      await abrir();
+      await dialogo.getByRole("button", { name: "Quitar meta" }).click();
+      await dialogo.waitFor({ state: "hidden" });
+      afirmar((await guardada()) === null, "la meta no se quitó");
+    } finally {
+      await sb.from("metas_puesto").delete().eq("codigo", fila.codigo);
+    }
+  }, page);
+
+  // =====================================================================
   console.log("\nH. Cierre de sesión");
   await prueba("H1", "Cerrar sesión y no poder volver sin entrar de nuevo", async () => {
     await page.goto(`${BASE}/panel`);
